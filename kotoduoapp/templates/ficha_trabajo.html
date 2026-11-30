@@ -19,7 +19,17 @@
   </div>
 
   <!-- Botones de avance/detención (RF-05) -->
-  {% if puede_operar and trabajo.estado not in 'TERMINADO,CANCELADO' %}
+  {% if puede_operar and trabajo.estado == 'DETENIDO' %}
+    <div class="flex flex-wrap gap-2">
+      <form method="POST" action="{% url 'reanudar_trabajo' trabajo.codigo %}">
+        {% csrf_token %}
+        <input type="hidden" name="version" value="{{ trabajo.version }}" />
+        <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl text-xs font-bold shadow-sm">
+          Reanudar trabajo
+        </button>
+      </form>
+    </div>
+  {% elif puede_operar and trabajo.estado not in 'TERMINADO,CANCELADO' %}
     <div class="flex flex-wrap gap-2">
       <form method="POST" action="{% url 'completar_etapa' trabajo.codigo %}" id="completarEtapaForm">
         {% csrf_token %}

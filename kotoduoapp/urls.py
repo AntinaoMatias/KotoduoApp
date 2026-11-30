@@ -16,6 +16,7 @@ urlpatterns = [
     path("trabajos/<str:codigo>/", views.ficha_trabajo, name="ficha_trabajo"),
     path("trabajos/<str:codigo>/completar/", views.completar_etapa, name="completar_etapa"),
     path("trabajos/<str:codigo>/detener/", views.detener_trabajo, name="detener_trabajo"),
+    path("trabajos/<str:codigo>/reanudar/", views.reanudar_trabajo, name="reanudar_trabajo"),
     path("trabajos/<str:codigo>/reasignar/", views.reasignar_responsable, name="reasignar_responsable"),
 
     # UI-05: Aprobación formal de diseño

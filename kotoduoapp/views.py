@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 from datetime import timedelta
 from django.conf import settings
 from django.core import signing
@@ -10,9 +11,10 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from django.db.models import Q
-from django.http import FileResponse, HttpResponseForbidden
+from django.http import FileResponse, HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -41,6 +43,23 @@ MINUTOS_BLOQUEO = 15
 MAX_TAMANO_ARCHIVO = 26214400  # 25 MB (SEG-07)
 EXTENSIONES_PERMITIDAS = {".pdf", ".png", ".jpg", ".jpeg", ".svg", ".ai"}
 
+# Firma real ("magic bytes") de cada formato: evita un .exe renombrado a .pdf (SEG-07 / CP-12)
+FIRMAS_ARCHIVO = {
+    ".pdf": (b"%PDF-",),
+    ".ai": (b"%PDF-", b"%!PS-Adobe"),
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+}
+SVG_PELIGROSO = re.compile(rb"<script|javascript:|\son\w+\s*=|<foreignObject", re.IGNORECASE)
+
+# Campos que acepta el formulario de UI-04. Cualquier otro (precio, teléfono...) se rechaza (RNF-04 / CP-09)
+CAMPOS_ORDEN = {
+    "csrfmiddlewaretoken", "id_tipo", "ref_venta", "fecha_compromiso", "descripcion",
+    "medidas", "cantidad", "insumo_id[]", "insumo_cantidad[]",
+}
+ARCHIVOS_ORDEN = {"archivo_diseno"}
+
 
 # ==============================================================================
 # UTILIDADES DE AUDITORÍA Y SEGURIDAD (OWASP)
@@ -68,6 +87,25 @@ def denegar_acceso(request, entidad, id_entidad="0", detalle="Acceso denegado po
         valor_nuevo={"detalle": detalle, "rol": request.user.rol.nombre},
     )
     return HttpResponseForbidden("Acceso Denegado (HTTP 403): No tienes permisos para esta acción.")
+
+
+def contenido_archivo_valido(archivo, ext):
+    """Revisa que el contenido real del archivo coincida con su extensión (SEG-07 / CP-12)."""
+    archivo.seek(0)
+    if ext == ".svg":
+        contenido = archivo.read()
+        archivo.seek(0)
+        return b"<svg" in contenido[:4096].lower() and not SVG_PELIGROSO.search(contenido)
+    cabecera = archivo.read(16)
+    archivo.seek(0)
+    return any(cabecera.startswith(firma) for firma in FIRMAS_ARCHIVO.get(ext, ()))
+
+
+def leer_version(request):
+    try:
+        return int(request.POST.get("version", 0))
+    except ValueError:
+        return 0
 
 
 def usuario_puede_operar_etapa(usuario, trabajo):
@@ -285,6 +323,14 @@ def completar_etapa(request, codigo):
     if not usuario_puede_operar_etapa(request.user, trabajo):
         return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de completar etapa sin permiso de área/rol")
 
+    # 1b. Una orden detenida debe reanudarse primero; una cerrada ya no avanza (RF-05)
+    if trabajo.estado == EstadoTrabajo.DETENIDO:
+        messages.error(request, "La orden está detenida. Reanúdala antes de completar la etapa.")
+        return redirect("ficha_trabajo", codigo=codigo)
+    if trabajo.estado in (EstadoTrabajo.TERMINADO, EstadoTrabajo.CANCELADO):
+        messages.error(request, "La orden ya está cerrada y no tiene etapas pendientes.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
     # 2. Verificar bloqueo por diseño pendiente de aprobación (RF-12 / CP-06)
     if trabajo.estado == EstadoTrabajo.DISENO_PENDIENTE or trabajo.etapa_actual.requiere_aprobacion:
         tiene_aprobacion = AprobacionDiseno.objects.filter(
@@ -360,6 +406,10 @@ def detener_trabajo(request, codigo):
     if not usuario_puede_operar_etapa(request.user, trabajo):
         return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de detener trabajo sin permiso")
 
+    if trabajo.estado in (EstadoTrabajo.DETENIDO, EstadoTrabajo.TERMINADO, EstadoTrabajo.CANCELADO):
+        messages.error(request, "Solo se puede detener una orden que está en curso.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
     motivo = request.POST.get("motivo_detencion", "").strip()
     if not motivo:
         messages.error(request, "El motivo de detención es obligatorio.")
@@ -397,6 +447,44 @@ def detener_trabajo(request, codigo):
         )
 
     messages.warning(request, f"Orden {trabajo.codigo} detenida: {motivo}")
+    return redirect("ficha_trabajo", codigo=codigo)
+
+
+@login_required
+@require_POST
+def reanudar_trabajo(request, codigo):
+    """Vuelve a poner en curso una orden DETENIDA (RF-05 / CP-14)."""
+    trabajo = get_object_or_404(Trabajo.objects.select_related("etapa_actual"), codigo=codigo)
+
+    if not usuario_puede_operar_etapa(request.user, trabajo):
+        return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de reanudar trabajo sin permiso")
+
+    if trabajo.estado != EstadoTrabajo.DETENIDO:
+        messages.error(request, "Solo se puede reanudar una orden detenida.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    if leer_version(request) != trabajo.version:
+        messages.error(request, "Conflicto de versión (HTTP 409): El trabajo ya fue actualizado por otro usuario.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    diseno_pendiente = trabajo.etapa_actual.requiere_aprobacion and not AprobacionDiseno.objects.filter(
+        trabajo=trabajo, resultado=ResultadoRevision.APROBADO
+    ).exists()
+
+    with transaction.atomic():
+        trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE if diseno_pendiente else EstadoTrabajo.EN_PROCESO
+        trabajo.version += 1
+        trabajo.save(update_fields=["estado", "version"])
+        registrar_auditoria(
+            usuario=request.user,
+            accion="REANUDACION_TRABAJO",
+            entidad="trabajo",
+            id_entidad=trabajo.id_trabajo,
+            valor_anterior={"estado": "DETENIDO"},
+            valor_nuevo={"estado": trabajo.estado},
+        )
+
+    messages.success(request, f"Orden {trabajo.codigo} reanudada.")
     return redirect("ficha_trabajo", codigo=codigo)
 
 
@@ -483,6 +571,20 @@ def nueva_orden(request):
         return denegar_acceso(request, "trabajo", "nueva", "Perfil sin permiso para crear órdenes")
 
     if request.method == "POST":
+        # Campos de dinero o contacto (u otros desconocidos) no se aceptan (RNF-04 / SEG-09 / CP-09)
+        no_permitidos = (set(request.POST.keys()) - CAMPOS_ORDEN) | (set(request.FILES.keys()) - ARCHIVOS_ORDEN)
+        if no_permitidos:
+            registrar_auditoria(
+                usuario=request.user,
+                accion="CAMPOS_RECHAZADOS",
+                entidad="trabajo",
+                id_entidad="nueva",
+                valor_nuevo={"campos": sorted(no_permitidos)},
+            )
+            return HttpResponseBadRequest(
+                "Solicitud rechazada (HTTP 400): campos no permitidos: " + ", ".join(sorted(no_permitidos))
+            )
+
         id_tipo = request.POST.get("id_tipo")
         ref_venta = request.POST.get("ref_venta", "").strip() or None
         fecha_compromiso = request.POST.get("fecha_compromiso")
@@ -499,10 +601,24 @@ def nueva_orden(request):
             messages.error(request, "Complete los campos obligatorios y adjunte el archivo de diseño.")
             return redirect("nueva_orden")
 
+        # La fecha de compromiso debe ser válida y no anterior a hoy (RF-01 / CP-08)
+        try:
+            fecha_compromiso = parse_date(fecha_compromiso)
+        except ValueError:
+            fecha_compromiso = None
+        if fecha_compromiso is None or fecha_compromiso < timezone.localdate():
+            messages.error(request, "La fecha de compromiso no es válida o es anterior a hoy.")
+            return redirect("nueva_orden")
+
         # Validar extensión y tamaño máximo 25 MB (SEG-07 / CP-12)
         ext = os.path.splitext(archivo_subido.name)[1].lower()
         if ext not in EXTENSIONES_PERMITIDAS or archivo_subido.size > MAX_TAMANO_ARCHIVO:
             messages.error(request, "Formato o tamaño de archivo no permitido (solo PDF, PNG, JPG, SVG, AI hasta 25 MB).")
+            return redirect("nueva_orden")
+
+        # Validar que el contenido real corresponda a la extensión (SEG-07 / CP-12)
+        if archivo_subido.size == 0 or not contenido_archivo_valido(archivo_subido, ext):
+            messages.error(request, "El contenido del archivo no corresponde a su formato o contiene código no permitido.")
             return redirect("nueva_orden")
 
         tipo = get_object_or_404(TipoTrabajo, id_tipo=id_tipo, activo=True)
@@ -616,6 +732,15 @@ def aprobacion_diseno(request, codigo):
 
         resultado = request.POST.get("resultado")
         observacion = request.POST.get("observacion", "").strip()
+
+        if resultado not in ResultadoRevision.values:
+            messages.error(request, "Resultado de revisión no válido.")
+            return redirect("aprobacion_diseno", codigo=codigo)
+
+        # Solo se revisa una orden detenida en la etapa de diseño (evita saltarse etapas - RF-12)
+        if trabajo.estado != EstadoTrabajo.DISENO_PENDIENTE or not trabajo.etapa_actual.requiere_aprobacion:
+            messages.error(request, "Esta orden no tiene un diseño pendiente de aprobación.")
+            return redirect("ficha_trabajo", codigo=codigo)
 
         if resultado == ResultadoRevision.RECHAZADO and not observacion:
             messages.error(request, "La observación es obligatoria al rechazar un diseño.")
