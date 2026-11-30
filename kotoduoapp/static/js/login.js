@@ -16,30 +16,48 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  togglePasswordBtn.addEventListener('click', () => {
-    const isHidden = passwordInput.type === 'password';
-    passwordInput.type = isHidden ? 'text' : 'password';
-    togglePasswordBtn.textContent = isHidden ? 'Ocultar' : 'Mostrar';
-  });
+  // Reactivar el botón si el usuario cambia de cuenta tras un bloqueo
+  if (usernameInput && submitBtn) {
+    usernameInput.addEventListener('input', () => {
+      if (submitBtn.disabled) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        submitBtn.textContent = 'Ingresar';
+      }
+      if (statusBanner && !statusBanner.classList.contains('hidden')) {
+        statusBanner.classList.add('hidden');
+      }
+    });
+  }
+
+  if (togglePasswordBtn && passwordInput) {
+    togglePasswordBtn.addEventListener('click', () => {
+      const isHidden = passwordInput.type === 'password';
+      passwordInput.type = isHidden ? 'text' : 'password';
+      togglePasswordBtn.textContent = isHidden ? 'Ocultar' : 'Mostrar';
+    });
+  }
 
   function showError(message) {
+    if (!statusBanner) return;
     statusBanner.classList.remove('hidden');
     statusBanner.classList.add('bg-rose-50', 'border', 'border-rose-300', 'text-rose-900');
     statusBanner.textContent = message;
   }
 
-  form.addEventListener('submit', (e) => {
-    const user = usernameInput.value.trim();
-    const pass = passwordInput.value;
+  if (form) {
+    form.addEventListener('submit', (e) => {
+      const user = usernameInput.value.trim();
+      const pass = passwordInput.value;
 
-    if (!user || !pass) {
-      e.preventDefault();
-      showError('Por favor, completa tu usuario y contraseña.');
-      return;
-    }
+      if (!user || !pass) {
+        e.preventDefault();
+        showError('Por favor, completa tu usuario y contraseña.');
+        return;
+      }
 
-    // Evita doble clic mientras el servidor valida Argon2id
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Verificando...';
-  });
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Verificando...';
+    });
+  }
 });

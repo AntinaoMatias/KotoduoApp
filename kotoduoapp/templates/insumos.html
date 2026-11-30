@@ -58,10 +58,15 @@
     <div class="space-y-2.5 text-xs">
       {% for alerta in alertas %}
         {% if alerta.estado == 'ACTIVA' %}
-          <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 {% if alerta.urgencia == 'AGOTADO' %}bg-rose-50 border-rose-200{% else %}bg-amber-50 border-amber-200{% endif %}">
             <div>
-              <div class="font-bold text-rose-900">{{ alerta.insumo.nombre }} · (ACTIVA)</div>
-              <div class="text-[11px] text-rose-800">
+              <div class="flex items-center gap-2 font-bold {% if alerta.urgencia == 'AGOTADO' %}text-rose-900{% else %}text-amber-900{% endif %}">
+                <span>{{ alerta.insumo.nombre }}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold {% if alerta.urgencia == 'AGOTADO' %}bg-rose-600 text-white{% else %}bg-amber-500 text-white{% endif %}">
+                  {{ alerta.get_urgencia_display|upper }}
+                </span>
+              </div>
+              <div class="text-[11px] mt-0.5 {% if alerta.urgencia == 'AGOTADO' %}text-rose-800{% else %}text-amber-800{% endif %}">
                 {% if alerta.trabajo %}Orden {{ alerta.trabajo.codigo }} · {% endif %}
                 Reportado por {{ alerta.reportado_por.nombre }} · {{ alerta.creada_en|date:"Y-m-d H:i" }}
               </div>
@@ -73,6 +78,10 @@
                   Marcar repuesto
                 </button>
               </form>
+            {% else %}
+              <span class="px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap {% if alerta.urgencia == 'AGOTADO' %}bg-rose-200 text-rose-900{% else %}bg-amber-200 text-amber-900{% endif %}">
+                PENDIENTE REPOSICIÓN
+              </span>
             {% endif %}
           </div>
         {% else %}

@@ -1,6 +1,9 @@
 import hashlib
+import json
+import uuid
 import os
 import re
+from pathlib import Path
 from datetime import timedelta
 from django.conf import settings
 from django.core import signing
@@ -35,6 +38,7 @@ from .models import (
     TrabajoInsumo,
     AlertaInsumo,
     EstadoAlerta,
+    NivelUrgencia,
     EventoAuditoria,
 )
 
@@ -296,6 +300,12 @@ def ficha_trabajo(request, codigo):
     insumos_trabajo = TrabajoInsumo.objects.select_related("insumo").filter(trabajo=trabajo)
     archivos = Archivo.objects.filter(trabajo=trabajo).order_by("-subido_en")
     operarios = Usuario.objects.select_related("area", "rol").filter(activo=True)
+    ultima_revision = (
+        AprobacionDiseno.objects.select_related("aprobado_por", "archivo")
+        .filter(trabajo=trabajo)
+        .order_by("-pk")
+        .first()
+    )
 
     context = {
         "active_nav": "UI-02",
@@ -306,6 +316,7 @@ def ficha_trabajo(request, codigo):
         "insumos_trabajo": insumos_trabajo,
         "archivos": archivos,
         "operarios": operarios,
+        "ultima_revision": ultima_revision,
         "puede_operar": usuario_puede_operar_etapa(request.user, trabajo),
     }
     return render(request, "ficha_trabajo.html", context)
@@ -530,11 +541,43 @@ def reasignar_responsable(request, codigo):
 # ==============================================================================
 @login_required
 def descargar_archivo_firmado(request, id_archivo):
-    archivo = get_object_or_404(Archivo.objects.select_related("trabajo"), id_archivo=id_archivo)
+    archivo = get_object_or_404(Archivo, id_archivo=id_archivo)
+    base_dir = Path(settings.PRIVATE_MEDIA_ROOT)
+    clave = (getattr(archivo.clave_objeto, "name", "") or str(archivo.clave_objeto or "")).lstrip("/")
 
-    # Generar token firmado válido por 300 segundos (5 minutos)
-    token = signing.dumps({"archivo_id": str(archivo.id_archivo), "user_id": request.user.id_usuario}, salt="kotoduo-archivo")
-    return redirect("servir_archivo_token", token=token)
+    candidatos = []
+    if clave:
+        candidatos.append(base_dir / clave)
+        candidatos.append(base_dir / "trabajos" / archivo.trabajo.codigo / Path(clave).name)
+
+    carpeta_codigo = base_dir / "trabajos" / archivo.trabajo.codigo
+    if carpeta_codigo.is_dir():
+        candidatos.extend(
+            sorted(
+                [f for f in carpeta_codigo.iterdir() if f.is_file()],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        )
+
+    ruta_encontrada = next((p for p in candidatos if p.is_file()), None)
+    if not ruta_encontrada:
+        messages.error(request, "El archivo físico aún no ha sido cargado en el almacenamiento privado.")
+        return redirect("ficha_trabajo", codigo=archivo.trabajo.codigo)
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="ARCHIVO_DESCARGADO",
+        entidad="archivo",
+        id_entidad=archivo.id_archivo,
+        valor_nuevo={"trabajo": archivo.trabajo.codigo, "archivo": archivo.nombre_original},
+    )
+
+    return FileResponse(
+        open(ruta_encontrada, "rb"),
+        as_attachment=False,
+        filename=archivo.nombre_original,
+    )
 
 
 @login_required
@@ -549,13 +592,14 @@ def servir_archivo_token(request, token):
     if data.get("user_id") != request.user.id_usuario:
         return HttpResponseForbidden("El enlace pertenece a otra sesión.")
 
-    archivo = get_object_or_404(Archivo, id_archivo=data["archivo_id"])
-    if not archivo.clave_objeto or not os.path.exists(archivo.clave_objeto.path):
+    clave = (getattr(archivo.clave_objeto, "name", "") or str(archivo.clave_objeto or "")).lstrip("/")
+    ruta_fisica = Path(settings.PRIVATE_MEDIA_ROOT) / clave
+    if not clave or not ruta_fisica.is_file():
         messages.error(request, "El archivo físico aún no ha sido cargado en el almacenamiento privado.")
         return redirect("ficha_trabajo", codigo=archivo.trabajo.codigo)
 
     return FileResponse(
-        open(archivo.clave_objeto.path, "rb"),
+        open(ruta_fisica, "rb"),
         as_attachment=False,
         filename=archivo.nombre_original,
     )
@@ -667,12 +711,26 @@ def nueva_orden(request):
                 inicio=timezone.now(),
             )
 
-            # Guardar metadatos + archivo privado (FileField)
+            # Guardar archivo físico en PRIVATE_MEDIA_ROOT
+            rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
+            abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
+            os.makedirs(abs_dir, exist_ok=True)
+
+            nombre_guardado = f"{uuid.uuid4().hex}{ext}"
+            rel_path = os.path.join(rel_dir, nombre_guardado)
+            abs_path = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_path)
+
+            archivo_subido.seek(0)
+            with open(abs_path, "wb+") as destino:
+                for chunk in archivo_subido.chunks():
+                    destino.write(chunk)
+
+            # Guardar metadatos + ruta privada en BD
             Archivo.objects.create(
                 trabajo=trabajo,
                 tipo=TipoArchivo.DISENO,
                 nombre_original=archivo_subido.name[:150],
-                clave_objeto=archivo_subido,
+                clave_objeto=rel_path,
                 mime=archivo_subido.content_type or "application/octet-stream",
                 tamano_bytes=archivo_subido.size,
                 hash_sha256=hash_hex,
@@ -717,93 +775,194 @@ def nueva_orden(request):
 # ==============================================================================
 # UI-05: APROBACIÓN FORMAL DE DISEÑO (RF-12 / CP-07)
 # ==============================================================================
+
+ROLES_APROBAR_DISENO = ("Encargada de producción", "Administrador", "Vendedor")
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def aprobacion_diseno(request, codigo):
-    if request.user.rol.nombre not in ("Vendedor", "Encargada de producción", "Administrador"):
-        return denegar_acceso(request, "aprobacion_diseno", codigo, "Operario bloqueado en UI-05")
+    if request.user.rol.nombre not in ROLES_APROBAR_DISENO:
+        return denegar_acceso(
+            request,
+            "aprobacion_diseno",
+            codigo,
+            "El rol Operario no tiene permiso para adjuntar o validar diseños",
+        )
 
-    trabajo = get_object_or_404(Trabajo.objects.select_related("tipo", "etapa_actual"), codigo=codigo)
-    archivo_diseno = Archivo.objects.filter(trabajo=trabajo, tipo=TipoArchivo.DISENO).order_by("-subido_en").first()
+    trabajo = get_object_or_404(
+        Trabajo.objects.select_related("tipo", "etapa_actual"),
+        codigo=codigo,
+    )
 
     if request.method == "POST":
-        if not archivo_diseno:
-            messages.error(request, "No existe archivo gráfico adjunto para validar.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+        accion_form = request.POST.get("accion_form", "validar_diseno")
 
-        resultado = request.POST.get("resultado")
+        # ------------------------------------------------------------------
+        # 1) SUBIR / REEMPLAZAR ARCHIVO DE DISEÑO (SIN DUPLICAR)
+        # ------------------------------------------------------------------
+        if accion_form == "subir_diseno":
+            uploaded = request.FILES.get("archivo_arte")
+            if not uploaded:
+                messages.error(request, "Debes seleccionar un archivo válido.")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+            if uploaded.size > MAX_UPLOAD_BYTES:
+                messages.error(request, "El archivo supera el límite máximo permitido de 25 MB.")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+            ext = os.path.splitext(uploaded.name)[1].lower()
+            if ext not in EXTENSIONES_PERMITIDAS or uploaded.size == 0 or not contenido_archivo_valido(uploaded, ext):
+                messages.error(request, "Formato o contenido no permitido (solo PDF, PNG, JPG, SVG, AI hasta 25 MB).")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+            hasher = hashlib.sha256()
+            for chunk in uploaded.chunks():
+                hasher.update(chunk)
+            sha256_hex = hasher.hexdigest()
+
+            rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
+            abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
+            os.makedirs(abs_dir, exist_ok=True)
+
+            stored_name = f"{uuid.uuid4().hex}{ext}"
+            rel_path = os.path.join(rel_dir, stored_name)
+            abs_path = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_path)
+
+            uploaded.seek(0)
+            with open(abs_path, "wb+") as destino:
+                for chunk in uploaded.chunks():
+                    destino.write(chunk)
+
+            tipo_diseno = getattr(TipoArchivo, "DISENO", TipoArchivo.values[0])
+
+            with transaction.atomic():
+                # Eliminar archivos físicos y registros previos de diseño de esta orden
+                archivos_previos = Archivo.objects.filter(trabajo=trabajo, tipo=tipo_diseno)
+                for prev in archivos_previos:
+                    clave_prev = (getattr(prev.clave_objeto, "name", "") or str(prev.clave_objeto or "")).lstrip("/")
+                    if clave_prev:
+                        ruta_prev = Path(settings.PRIVATE_MEDIA_ROOT) / clave_prev
+                        if ruta_prev.is_file():
+                            ruta_prev.unlink(missing_ok=True)
+                    AprobacionDiseno.objects.filter(archivo=prev).delete()
+                archivos_previos.delete()
+
+                nuevo_archivo = Archivo.objects.create(
+                    trabajo=trabajo,
+                    tipo=tipo_diseno,
+                    nombre_original=uploaded.name[:150],
+                    clave_objeto=rel_path,
+                    mime=uploaded.content_type or "application/octet-stream",
+                    tamano_bytes=uploaded.size,
+                    hash_sha256=sha256_hex,
+                    subido_por=request.user,
+                )
+
+                registrar_auditoria(
+                    usuario=request.user,
+                    accion="ARCHIVO_DISENO_REEMPLAZADO",
+                    entidad="archivo",
+                    id_entidad=nuevo_archivo.id_archivo,
+                    valor_nuevo={"trabajo": trabajo.codigo, "archivo": nuevo_archivo.nombre_original},
+                )
+
+            messages.success(request, f"Diseño actualizado con '{nuevo_archivo.nombre_original}'.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+        # ------------------------------------------------------------------
+        # 2) APROBAR O RECHAZAR DISEÑO
+        # ------------------------------------------------------------------
+        id_archivo = request.POST.get("id_archivo")
+        resultado = request.POST.get("resultado", "").strip().upper()
         observacion = request.POST.get("observacion", "").strip()
 
-        if resultado not in ResultadoRevision.values:
-            messages.error(request, "Resultado de revisión no válido.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+        archivo = get_object_or_404(Archivo, id_archivo=id_archivo, trabajo=trabajo)
 
-        # Solo se revisa una orden detenida en la etapa de diseño (evita saltarse etapas - RF-12)
-        if trabajo.estado != EstadoTrabajo.DISENO_PENDIENTE or not trabajo.etapa_actual.requiere_aprobacion:
-            messages.error(request, "Esta orden no tiene un diseño pendiente de aprobación.")
-            return redirect("ficha_trabajo", codigo=codigo)
+        if resultado not in (ResultadoRevision.APROBADO, ResultadoRevision.RECHAZADO):
+            messages.error(request, "Acción de validación no válida.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
         if resultado == ResultadoRevision.RECHAZADO and not observacion:
-            messages.error(request, "La observación es obligatoria al rechazar un diseño.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+            messages.error(request, "Debes ingresar una observación obligatoria al rechazar el diseño.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
-        with transaction.atomic():
-            AprobacionDiseno.objects.update_or_create(
-                archivo=archivo_diseno,
-                defaults={
-                    "trabajo": trabajo,
-                    "aprobado_por": request.user,
-                    "resultado": resultado,
-                    "observacion": observacion or None,
-                },
+        AprobacionDiseno.objects.update_or_create(
+            archivo=archivo,
+            defaults={
+                "trabajo": trabajo,
+                "resultado": resultado,
+                "observacion": observacion or None,
+                "aprobado_por": request.user,
+            },
+        )
+        estado_anterior = trabajo.estado
+        if resultado == ResultadoRevision.APROBADO:
+            primera_etapa = (
+                EtapaFlujo.objects.filter(tipo=trabajo.tipo)
+                .order_by("orden")
+                .first()
             )
+            trabajo.estado = EstadoTrabajo.EN_PROCESO
+            if primera_etapa and not trabajo.etapa_actual:
+                trabajo.etapa_actual = primera_etapa
+            trabajo.version += 1
+            trabajo.save(update_fields=["estado", "etapa_actual", "version"])
 
-            estado_anterior = trabajo.estado
-            if resultado == ResultadoRevision.APROBADO:
-                siguiente_etapa = (
-                    EtapaFlujo.objects.filter(tipo=trabajo.tipo, orden__gt=trabajo.etapa_actual.orden)
-                    .order_by("orden")
-                    .first()
+            if trabajo.etapa_actual and not RegistroEtapa.objects.filter(
+                trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+            ).exists():
+                RegistroEtapa.objects.create(
+                    trabajo=trabajo,
+                    etapa=trabajo.etapa_actual,
+                    responsable=None,
                 )
-                reg_diseno = RegistroEtapa.objects.filter(
-                    trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
-                ).last()
-                if reg_diseno:
-                    reg_diseno.termino = timezone.now()
-                    reg_diseno.save(update_fields=["termino"])
-
-                if siguiente_etapa:
-                    trabajo.etapa_actual = siguiente_etapa
-                    RegistroEtapa.objects.create(
-                        trabajo=trabajo,
-                        etapa=siguiente_etapa,
-                        inicio=timezone.now(),
-                    )
-                trabajo.estado = EstadoTrabajo.EN_PROCESO
-                trabajo.version += 1
-                trabajo.save(update_fields=["etapa_actual", "estado", "version"])
-                messages.success(request, "Diseño aprobado y orden liberada a taller.")
-            else:
-                trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
-                trabajo.version += 1
-                trabajo.save(update_fields=["estado", "version"])
-                messages.warning(request, "Diseño rechazado con observaciones; la orden permanece bloqueada para producción.")
 
             registrar_auditoria(
                 usuario=request.user,
-                accion="APROBACION_DISENO",
+                accion="DISENO_APROBADO",
                 entidad="trabajo",
                 id_entidad=trabajo.id_trabajo,
                 valor_anterior={"estado": estado_anterior},
-                valor_nuevo={"resultado": resultado, "estado": trabajo.estado},
+                valor_nuevo={"estado": trabajo.estado, "archivo": archivo.nombre_original},
             )
+            messages.success(request, f"Diseño aprobado en nombre del cliente. Orden {trabajo.codigo} liberada a taller.")
+            return redirect("ficha_trabajo", codigo=trabajo.codigo)
 
-        return redirect("ficha_trabajo", codigo=codigo)
+        # Caso RECHAZADO
+        trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
+        trabajo.version += 1
+        trabajo.save(update_fields=["estado", "version"])
+
+        registrar_auditoria(
+            usuario=request.user,
+            accion="DISENO_RECHAZADO",
+            entidad="trabajo",
+            id_entidad=trabajo.id_trabajo,
+            valor_anterior={"estado": estado_anterior},
+            valor_nuevo={"estado": trabajo.estado, "observacion": observacion},
+        )
+        messages.warning(request, f"Diseño rechazado. Se solicitó corrección: {observacion}")
+        return redirect("ficha_trabajo", codigo=trabajo.codigo)
+
+    archivo_diseno = (
+        Archivo.objects.filter(trabajo=trabajo)
+        .order_by("-subido_en")
+        .first()
+    )
+    ultima_revision = (
+        AprobacionDiseno.objects.select_related("aprobado_por", "archivo")
+        .filter(trabajo=trabajo)
+        .order_by("-pk")
+        .first()
+    )
 
     context = {
-        "active_nav": "UI-02",
+        "active_nav": "UI-03",
         "trabajo": trabajo,
         "archivo_diseno": archivo_diseno,
+        "ultima_revision": ultima_revision,
     }
     return render(request, "aprobacion_diseno.html", context)
 
@@ -811,28 +970,68 @@ def aprobacion_diseno(request, codigo):
 # ==============================================================================
 # UI-06: REPORTE RÁPIDO DE INSUMOS CRÍTICOS (RF-14 / CP-15)
 # ==============================================================================
+ROLES_CREAR_ALERTA = ("Operario", "Vendedor", "Encargada de producción", "Administrador")
+ROLES_RESOLVER_ALERTA = ("Encargada de producción", "Administrador")
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def insumos_view(request):
-    if request.user.rol.nombre not in ("Operario", "Encargada de producción", "Administrador"):
+    if request.user.rol.nombre not in ROLES_CREAR_ALERTA:
         return denegar_acceso(request, "alerta_insumo", "0", "Perfil sin permiso en UI-06")
 
     if request.method == "POST":
         id_insumo = request.POST.get("id_insumo")
         id_trabajo = request.POST.get("id_trabajo") or None
+        urgencia_raw = request.POST.get("urgencia", "Agotado").strip()
+
+        urgencia_val = (
+            NivelUrgencia.STOCK_BAJO
+            if urgencia_raw == "Stock bajo"
+            else NivelUrgencia.AGOTADO
+        )
 
         if not id_insumo:
             messages.error(request, "Debes seleccionar un insumo válido.")
             return redirect("insumos")
 
-        # Evitar alertas activas duplicadas para el mismo insumo (CP-15)
-        if AlertaInsumo.objects.filter(insumo_id=id_insumo, estado=EstadoAlerta.ACTIVA).exists():
-            messages.warning(request, "Ya existe una alerta activa para este insumo.")
+        alerta_activa = AlertaInsumo.objects.filter(
+            insumo_id=id_insumo, estado=EstadoAlerta.ACTIVA
+        ).first()
+
+        if alerta_activa:
+            # Permitir escalar de "Stock bajo" a "Agotado"
+            if (
+                alerta_activa.urgencia == NivelUrgencia.STOCK_BAJO
+                and urgencia_val == NivelUrgencia.AGOTADO
+            ):
+                alerta_activa.urgencia = NivelUrgencia.AGOTADO
+                alerta_activa.reportado_por = request.user
+                if id_trabajo:
+                    alerta_activa.trabajo_id = int(id_trabajo)
+                alerta_activa.save(update_fields=["urgencia", "reportado_por", "trabajo"])
+
+                registrar_auditoria(
+                    usuario=request.user,
+                    accion="ALERTA_INSUMO_ESCALADA",
+                    entidad="alerta_insumo",
+                    id_entidad=alerta_activa.id_alerta,
+                    valor_anterior={"urgencia": "STOCK_BAJO"},
+                    valor_nuevo={"urgencia": "AGOTADO", "reportado_por": request.user.usuario},
+                )
+                messages.warning(request, f"Alerta de '{alerta_activa.insumo.nombre}' actualizada a AGOTADO.")
+                return redirect("insumos")
+
+            messages.warning(
+                request,
+                f"Ya existe una alerta activa ({alerta_activa.get_urgencia_display()}) para este insumo.",
+            )
             return redirect("insumos")
 
         alerta = AlertaInsumo.objects.create(
             insumo_id=int(id_insumo),
             trabajo_id=int(id_trabajo) if id_trabajo else None,
+            urgencia=urgencia_val,
             reportado_por=request.user,
             estado=EstadoAlerta.ACTIVA,
         )
@@ -842,10 +1041,14 @@ def insumos_view(request):
             accion="ALERTA_INSUMO_CREADA",
             entidad="alerta_insumo",
             id_entidad=alerta.id_alerta,
-            valor_nuevo={"insumo_id": alerta.insumo_id, "estado": "ACTIVA"},
+            valor_nuevo={
+                "insumo_id": alerta.insumo_id,
+                "urgencia": alerta.urgencia,
+                "estado": "ACTIVA",
+            },
         )
 
-        messages.success(request, "Alerta de insumo enviada a Administración.")
+        messages.success(request, f"Alerta ({alerta.get_urgencia_display()}) enviada a Administración.")
         return redirect("insumos")
 
     context = {
@@ -860,10 +1063,19 @@ def insumos_view(request):
 @login_required
 @require_POST
 def resolver_alerta_insumo(request, id_alerta):
-    if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
-        return denegar_acceso(request, "alerta_insumo", id_alerta, "Solo Coordinación/Admin puede resolver alertas")
+    if request.user.rol.nombre not in ROLES_RESOLVER_ALERTA:
+        return denegar_acceso(
+            request,
+            "alerta_insumo",
+            id_alerta,
+            "Solo Encargada de producción o Administrador pueden marcar insumos como repuestos",
+        )
 
     alerta = get_object_or_404(AlertaInsumo, id_alerta=id_alerta)
+    if alerta.estado == EstadoAlerta.RESUELTA:
+        messages.info(request, "Esta alerta ya estaba marcada como resuelta.")
+        return redirect("insumos")
+
     alerta.estado = EstadoAlerta.RESUELTA
     alerta.resuelta_por = request.user
     alerta.resuelta_en = timezone.now()
@@ -875,12 +1087,11 @@ def resolver_alerta_insumo(request, id_alerta):
         entidad="alerta_insumo",
         id_entidad=alerta.id_alerta,
         valor_anterior={"estado": "ACTIVA"},
-        valor_nuevo={"estado": "RESUELTA"},
+        valor_nuevo={"estado": "RESUELTA", "resuelta_por": request.user.usuario},
     )
 
-    messages.success(request, "Insumo marcado como repuesto; alerta cerrada.")
+    messages.success(request, f"Insumo '{alerta.insumo.nombre}' marcado como repuesto por {request.user.nombre}.")
     return redirect("insumos")
-
 
 # ==============================================================================
 # UI-07: TABLERO GLOBAL Y ADMINISTRACIÓN (RF-02, RF-08, RF-09, RF-11)
@@ -911,6 +1122,7 @@ def tablero_admin(request):
 
     context = {
         "active_nav": "UI-07",
+        "ahora": timezone.now(),
         "kpis": kpis,
         "kanban": kanban,
         "roles": Rol.objects.all(),
@@ -977,7 +1189,10 @@ def toggle_usuario_admin(request, id_usuario):
 
     estado_anterior = objetivo.activo
     objetivo.activo = not objetivo.activo
-    objetivo.save(update_fields=["activo"])
+    if objetivo.activo:
+        objetivo.intentos_fallidos = 0
+        objetivo.bloqueado_hasta = None
+    objetivo.save(update_fields=["activo", "intentos_fallidos", "bloqueado_hasta"])
 
     registrar_auditoria(
         usuario=request.user,
@@ -989,4 +1204,31 @@ def toggle_usuario_admin(request, id_usuario):
     )
 
     messages.success(request, f"Usuario {objetivo.usuario} actualizado.")
+    return redirect("tablero_admin")
+
+
+@login_required
+@require_POST
+def desbloquear_usuario_admin(request, id_usuario):
+    if request.user.rol.nombre != "Administrador":
+        return denegar_acceso(request, "usuario", id_usuario, "Solo el rol Administrador puede desbloquear usuarios")
+
+    objetivo = get_object_or_404(Usuario, id_usuario=id_usuario)
+    intentos_previos = objetivo.intentos_fallidos
+    bloqueo_previo = objetivo.bloqueado_hasta.isoformat() if objetivo.bloqueado_hasta else None
+
+    objetivo.intentos_fallidos = 0
+    objetivo.bloqueado_hasta = None
+    objetivo.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="USUARIO_DESBLOQUEADO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        valor_anterior={"intentos_fallidos": intentos_previos, "bloqueado_hasta": bloqueo_previo},
+        valor_nuevo={"intentos_fallidos": 0, "bloqueado_hasta": None},
+    )
+
+    messages.success(request, f"Cuenta {objetivo.usuario} desbloqueada correctamente.")
     return redirect("tablero_admin")

@@ -152,3 +152,7 @@ CSRF_COOKIE_SAMESITE = "Lax"
 PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"
 MEDIA_ROOT = PRIVATE_MEDIA_ROOT
 LOGIN_URL = "login"
+
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+]

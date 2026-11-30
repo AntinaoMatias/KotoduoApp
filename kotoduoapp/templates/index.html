@@ -1,6 +1,7 @@
 {% load static %}
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,26 +16,23 @@
 
   <link rel="stylesheet" href="{% static 'css/login.css' %}" />
 </head>
+
 <body class="bg-koto-gradient min-h-screen flex items-center justify-center p-4 sm:p-6">
 
   <main class="login-card w-full max-w-md rounded-2xl shadow-2xl p-6 sm:p-8">
     <header class="text-center mb-6">
       <div class="inline-flex items-center justify-center">
-        <img
-          id="brandLogoImg"
-          src="{% static 'img/image.png' %}"
-          alt="Kotoduo Productora Publicitaria"
-          class="h-12 sm:h-14 w-auto object-contain rounded-lg"
-        />
+        <img id="brandLogoImg" src="{% static 'img/image.png' %}" alt="Kotoduo Productora Publicitaria"
+          class="h-12 sm:h-14 w-auto object-contain rounded-lg" />
         <span id="brandLogoFallback" class="hidden items-center gap-2.5">
           <svg viewBox="0 0 64 64" class="h-12 w-12" aria-label="Logo Kotoduo">
-            <circle cx="32" cy="32" r="28" fill="none" stroke="#D1D3D4" stroke-width="5"/>
-            <polygon points="32,6 58,32 32,32" fill="#4EB1D6"/>
-            <polygon points="6,32 32,32 32,58" fill="#165184"/>
-            <polygon points="32,32 58,32 32,58" fill="#04629B"/>
-            <polygon points="32,6 6,32 32,32" fill="#04629B"/>
+            <circle cx="32" cy="32" r="28" fill="none" stroke="#D1D3D4" stroke-width="5" />
+            <polygon points="32,6 58,32 32,32" fill="#4EB1D6" />
+            <polygon points="6,32 32,32 32,58" fill="#165184" />
+            <polygon points="32,32 58,32 32,58" fill="#04629B" />
+            <polygon points="32,6 6,32 32,32" fill="#04629B" />
             <text x="23" y="40" fill="#FFFFFF" font-family="Inter, sans-serif" font-weight="800" font-size="24">k</text>
-            <circle cx="43" cy="24" r="3" fill="#FFFFFF"/>
+            <circle cx="43" cy="24" r="3" fill="#FFFFFF" />
           </svg>
           <span class="brand-fallback-text font-extrabold tracking-tight text-2xl">kotoduo</span>
         </span>
@@ -49,11 +47,8 @@
     </header>
 
     <!-- Banner de error del servidor o validación cliente -->
-    <div
-      id="statusBanner"
-      role="alert"
-      class="{% if error_msg %}bg-rose-50 border border-rose-300 text-rose-900{% else %}hidden{% endif %} mb-4 p-3 rounded-xl text-xs font-medium leading-relaxed"
-    >
+    <div id="statusBanner" role="alert"
+      class="{% if error_msg %}bg-rose-50 border border-rose-300 text-rose-900{% else %}hidden{% endif %} mb-4 p-3 rounded-xl text-xs font-medium leading-relaxed">
       {{ error_msg|default:"" }}
     </div>
 
@@ -63,16 +58,9 @@
         <label for="username" class="koto-label block text-xs font-bold mb-1.5">
           Usuario
         </label>
-        <input
-          id="username"
-          name="username"
-          type="text"
-          autocomplete="username"
-          value="{{ username_previo|default:'' }}"
-          placeholder="ej. bianca.bordado"
-          required
-          class="koto-input w-full px-3.5 py-2.5 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition"
-        />
+        <input id="username" name="username" type="text" autocomplete="username"
+          value="{{ username_previo|default:'' }}" placeholder="ej. bianca.bordado" required
+          class="koto-input w-full px-3.5 py-2.5 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition" />
       </div>
 
       <div>
@@ -80,20 +68,11 @@
           Contraseña
         </label>
         <div class="relative">
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            placeholder="••••••••••••"
-            required
-            class="koto-input w-full px-3.5 py-2.5 pr-16 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition"
-          />
-          <button
-            type="button"
-            id="togglePasswordBtn"
-            class="koto-toggle-btn absolute inset-y-0 right-2.5 my-auto px-2 py-1 text-[11px] font-bold rounded-lg focus:outline-none"
-          >
+          <input id="password" name="password" type="password" autocomplete="current-password"
+            placeholder="••••••••••••" required
+            class="koto-input w-full px-3.5 py-2.5 pr-16 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition" />
+          <button type="button" id="togglePasswordBtn"
+            class="koto-toggle-btn absolute inset-y-0 right-2.5 my-auto px-2 py-1 text-[11px] font-bold rounded-lg focus:outline-none">
             Mostrar
           </button>
         </div>
@@ -103,23 +82,21 @@
         Bloqueo automático tras <strong>5 intentos fallidos</strong> durante 15 minutos.
       </div>
 
-      <button
-        type="submit"
-        id="submitBtn"
-        {% if cuenta_bloqueada %}disabled{% endif %}
-        class="koto-submit-btn w-full py-3 px-4 rounded-xl active:scale-[0.99] text-sm font-bold shadow-md transition cursor-pointer {% if cuenta_bloqueada %}opacity-50 cursor-not-allowed{% endif %}"
-      >
+      <button type="submit" id="submitBtn"
+        class="koto-submit-btn w-full py-3 px-4 rounded-xl active:scale-[0.99] text-sm font-bold shadow-md transition cursor-pointer">
         Ingresar
-      </button>
+        </button>
     </form>
 
     <footer class="koto-footer mt-6 pt-4 text-center">
       <p class="text-[11px] text-slate-500">
-        ¿Problemas de acceso? Contacta al <strong class="koto-admin-text font-semibold">Administrador del sistema</strong>
+        ¿Problemas de acceso? Contacta al <strong class="koto-admin-text font-semibold">Administrador del
+          sistema</strong>
       </p>
     </footer>
   </main>
 
   <script src="{% static 'js/login.js' %}" defer></script>
 </body>
+
 </html>
