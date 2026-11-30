@@ -4,6 +4,7 @@ asgiref==3.13.0
 cffi==2.1.1
 cryptography==50.0.2
 Django==6.1.3
+djangorestframework==3.18.3
 mysqlclient==2.3.2
 pycparser==3.12
 PyMySQL==1.2.4
