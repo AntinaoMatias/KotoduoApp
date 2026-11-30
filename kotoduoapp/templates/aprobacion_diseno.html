@@ -16,11 +16,12 @@
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-  <!-- Visor de archivo gráfico -->
-  <div class="lg:col-span-3 bg-white border border-koto-gray rounded-2xl p-4">
-    <h2 class="text-xs font-bold text-koto-dark mb-2.5">Archivo gráfico adjunto a validar</h2>
+  <!-- Visor + Carga de archivo gráfico -->
+  <div class="lg:col-span-3 bg-white border border-koto-gray rounded-2xl p-4 space-y-4">
+    <h2 class="text-xs font-bold text-koto-dark">Archivo gráfico adjunto a validar</h2>
+
     {% if archivo_diseno %}
-      <div class="h-64 rounded-xl bg-gradient-to-br from-[#165184] via-[#04629B] to-[#4EB1D6] flex flex-col items-center justify-center text-white p-4 text-center">
+      <div class="h-56 rounded-xl bg-gradient-to-br from-[#165184] via-[#04629B] to-[#4EB1D6] flex flex-col items-center justify-center text-white p-4 text-center">
         <div class="text-sm font-extrabold break-all">{{ archivo_diseno.nombre_original }}</div>
         <div class="text-xs opacity-90 mt-1">SHA-256: {{ archivo_diseno.hash_sha256|truncatechars:20 }}</div>
         <a href="{% url 'descargar_archivo_firmado' archivo_diseno.id_archivo %}" target="_blank" class="mt-4 px-4 py-2 rounded-xl bg-white text-koto-dark text-xs font-bold shadow">
@@ -28,10 +29,25 @@
         </a>
       </div>
     {% else %}
-      <div class="p-6 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-semibold">
-        No existe archivo gráfico adjunto para validar en esta orden.
+      <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold">
+        Esta orden aún no tiene un archivo de diseño cargado. Adjunta el arte abajo para poder aprobarlo o rechazarlo.
       </div>
     {% endif %}
+
+    <!-- Formulario para adjuntar o actualizar diseño -->
+    <form method="POST" action="{% url 'aprobacion_diseno' trabajo.codigo %}" enctype="multipart/form-data" class="p-3.5 rounded-xl bg-slate-50 border border-koto-gray space-y-2.5">
+      {% csrf_token %}
+      <input type="hidden" name="accion_form" value="subir_diseno" />
+      <label for="archivo_arte" class="block text-xs font-bold text-koto-dark">
+        {% if archivo_diseno %}Subir nueva versión del diseño (máx. 25 MB){% else %}Adjuntar archivo de diseño * (PDF, PNG, JPG, SVG, AI, CDR · máx. 25 MB){% endif %}
+      </label>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input id="archivo_arte" name="archivo_arte" type="file" required accept=".pdf,.png,.jpg,.jpeg,.svg,.ai,.cdr,.eps" class="koto-input flex-1 px-3 py-1.5 text-xs rounded-xl bg-white" />
+        <button type="submit" class="px-4 py-2 rounded-xl bg-koto-dark hover:bg-koto-mid text-white text-xs font-bold whitespace-nowrap transition">
+          Subir diseño
+        </button>
+      </div>
+    </form>
   </div>
 
   <!-- Formulario de aprobación / rechazo -->
@@ -46,6 +62,7 @@
       {% if archivo_diseno %}
         <form id="aprobacionForm" method="POST" action="{% url 'aprobacion_diseno' trabajo.codigo %}" class="space-y-3">
           {% csrf_token %}
+          <input type="hidden" name="accion_form" value="validar_diseno" />
           <input type="hidden" name="id_archivo" value="{{ archivo_diseno.id_archivo }}" />
           <input type="hidden" name="resultado" id="resultadoInput" value="" />
 
@@ -53,7 +70,7 @@
             <label for="observacion" class="block text-xs font-bold text-koto-dark mb-1">
               Observaciones (obligatorias al rechazar)
             </label>
-            <textarea id="observacion" name="observacion" rows="4" maxlength="200" placeholder="Ingresa comentarios de validación o cambios solicitados..." class="koto-input w-full p-2.5 text-xs rounded-xl"></textarea>
+            <textarea id="observacion" name="observacion" rows="4" maxlength="200" placeholder="Ingresa comentarios de validación o cambios solicitados por el cliente..." class="koto-input w-full p-2.5 text-xs rounded-xl"></textarea>
           </div>
 
           <div class="grid grid-cols-2 gap-2.5 pt-2">
@@ -65,6 +82,10 @@
             </button>
           </div>
         </form>
+      {% else %}
+        <p class="text-xs text-slate-500 italic pt-2">
+          Los botones de Aprobar y Rechazar se habilitarán en cuanto subas el archivo gráfico de la orden.
+        </p>
       {% endif %}
     </div>
   </div>

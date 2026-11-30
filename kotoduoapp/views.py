@@ -1,6 +1,9 @@
 import hashlib
+import json
+import uuid
 import os
 import re
+from pathlib import Path
 from datetime import timedelta
 from django.conf import settings
 from django.core import signing
@@ -531,11 +534,43 @@ def reasignar_responsable(request, codigo):
 # ==============================================================================
 @login_required
 def descargar_archivo_firmado(request, id_archivo):
-    archivo = get_object_or_404(Archivo.objects.select_related("trabajo"), id_archivo=id_archivo)
+    archivo = get_object_or_404(Archivo, id_archivo=id_archivo)
+    base_dir = Path(settings.PRIVATE_MEDIA_ROOT)
+    clave = (archivo.clave_objeto or "").lstrip("/")
 
-    # Generar token firmado válido por 300 segundos (5 minutos)
-    token = signing.dumps({"archivo_id": str(archivo.id_archivo), "user_id": request.user.id_usuario}, salt="kotoduo-archivo")
-    return redirect("servir_archivo_token", token=token)
+    candidatos = []
+    if clave:
+        candidatos.append(base_dir / clave)
+        candidatos.append(base_dir / "trabajos" / archivo.trabajo.codigo / Path(clave).name)
+
+    carpeta_codigo = base_dir / "trabajos" / archivo.trabajo.codigo
+    if carpeta_codigo.is_dir():
+        candidatos.extend(
+            sorted(
+                [f for f in carpeta_codigo.iterdir() if f.is_file()],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        )
+
+    ruta_encontrada = next((p for p in candidatos if p.is_file()), None)
+    if not ruta_encontrada:
+        messages.error(request, "El archivo físico aún no ha sido cargado en el almacenamiento privado.")
+        return redirect("ficha_trabajo", codigo=archivo.trabajo.codigo)
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="ARCHIVO_DESCARGADO",
+        entidad="archivo",
+        id_entidad=archivo.id_archivo,
+        valor_nuevo={"trabajo": archivo.trabajo.codigo, "archivo": archivo.nombre_original},
+    )
+
+    return FileResponse(
+        open(ruta_encontrada, "rb"),
+        as_attachment=False,
+        filename=archivo.nombre_original,
+    )
 
 
 @login_required
@@ -672,7 +707,7 @@ def nueva_orden(request):
                 trabajo=trabajo,
                 tipo=TipoArchivo.DISENO,
                 nombre_original=archivo_subido.name[:150],
-                clave_objeto=archivo_subido,
+                clave_objeto=rel_path,
                 mime=archivo_subido.content_type or "application/octet-stream",
                 tamano_bytes=archivo_subido.size,
                 hash_sha256=hash_hex,
@@ -717,91 +752,173 @@ def nueva_orden(request):
 # ==============================================================================
 # UI-05: APROBACIÓN FORMAL DE DISEÑO (RF-12 / CP-07)
 # ==============================================================================
+
+ROLES_APROBAR_DISENO = ("Encargada de producción", "Administrador", "Vendedor")
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def aprobacion_diseno(request, codigo):
-    if request.user.rol.nombre not in ("Vendedor", "Encargada de producción", "Administrador"):
-        return denegar_acceso(request, "aprobacion_diseno", codigo, "Operario bloqueado en UI-05")
+    if request.user.rol.nombre not in ROLES_APROBAR_DISENO:
+        return denegar_acceso(
+            request,
+            "aprobacion_diseno",
+            codigo,
+            "El rol Operario no tiene permiso para adjuntar o validar diseños",
+        )
 
-    trabajo = get_object_or_404(Trabajo.objects.select_related("tipo", "etapa_actual"), codigo=codigo)
-    archivo_diseno = Archivo.objects.filter(trabajo=trabajo, tipo=TipoArchivo.DISENO).order_by("-subido_en").first()
+    trabajo = get_object_or_404(
+        Trabajo.objects.select_related("tipo", "etapa_actual"),
+        codigo=codigo,
+    )
 
     if request.method == "POST":
-        if not archivo_diseno:
-            messages.error(request, "No existe archivo gráfico adjunto para validar.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+        accion_form = request.POST.get("accion_form", "validar_diseno")
 
-        resultado = request.POST.get("resultado")
-        observacion = request.POST.get("observacion", "").strip()
+        # ------------------------------------------------------------------
+        # 1) SUBIR / REEMPLAZAR ARCHIVO DE DISEÑO
+        # ------------------------------------------------------------------
+        if accion_form == "subir_diseno":
+            uploaded = request.FILES.get("archivo_arte")
+            if not uploaded:
+                messages.error(request, "Debes seleccionar un archivo válido.")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
-        if resultado not in ResultadoRevision.values:
-            messages.error(request, "Resultado de revisión no válido.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+            if uploaded.size > MAX_UPLOAD_BYTES:
+                messages.error(request, "El archivo supera el límite máximo permitido de 25 MB.")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
-        # Solo se revisa una orden detenida en la etapa de diseño (evita saltarse etapas - RF-12)
-        if trabajo.estado != EstadoTrabajo.DISENO_PENDIENTE or not trabajo.etapa_actual.requiere_aprobacion:
-            messages.error(request, "Esta orden no tiene un diseño pendiente de aprobación.")
-            return redirect("ficha_trabajo", codigo=codigo)
+            hasher = hashlib.sha256()
+            for chunk in uploaded.chunks():
+                hasher.update(chunk)
+            sha256_hex = hasher.hexdigest()
 
-        if resultado == ResultadoRevision.RECHAZADO and not observacion:
-            messages.error(request, "La observación es obligatoria al rechazar un diseño.")
-            return redirect("aprobacion_diseno", codigo=codigo)
+            ext = os.path.splitext(uploaded.name)[1].lower()
+            rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
+            abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
+            os.makedirs(abs_dir, exist_ok=True)
 
-        with transaction.atomic():
-            AprobacionDiseno.objects.update_or_create(
-                archivo=archivo_diseno,
-                defaults={
-                    "trabajo": trabajo,
-                    "aprobado_por": request.user,
-                    "resultado": resultado,
-                    "observacion": observacion or None,
-                },
+            stored_name = f"{uuid.uuid4().hex}{ext}"
+            rel_path = os.path.join(rel_dir, stored_name)
+            abs_path = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_path)
+
+            with open(abs_path, "wb+") as destino:
+                for chunk in uploaded.chunks():
+                    destino.write(chunk)
+
+            # Detectar dinámicamente el nombre del campo de ruta en Archivo (ej. ruta_archivo / ruta)
+            campos_archivo = {f.name for f in Archivo._meta.fields}
+            campo_ruta = next(
+                (c for c in ("clave_objeto", "ruta_storage", "ruta_archivo", "ruta", "path") if c in campos_archivo),
+                None,
             )
 
-            estado_anterior = trabajo.estado
-            if resultado == ResultadoRevision.APROBADO:
-                siguiente_etapa = (
-                    EtapaFlujo.objects.filter(tipo=trabajo.tipo, orden__gt=trabajo.etapa_actual.orden)
-                    .order_by("orden")
-                    .first()
-                )
-                reg_diseno = RegistroEtapa.objects.filter(
-                    trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
-                ).last()
-                if reg_diseno:
-                    reg_diseno.termino = timezone.now()
-                    reg_diseno.save(update_fields=["termino"])
+            datos_archivo = {
+                "trabajo": trabajo,
+                "tipo": getattr(TipoArchivo, "DISENO", TipoArchivo.values[0]),
+                "nombre_original": uploaded.name[:150],
+                "hash_sha256": sha256_hex,
+                "tamano_bytes": uploaded.size,
+                "subido_por": request.user,
+            }
+            if campo_ruta:
+                datos_archivo[campo_ruta] = rel_path
 
-                if siguiente_etapa:
-                    trabajo.etapa_actual = siguiente_etapa
-                    RegistroEtapa.objects.create(
-                        trabajo=trabajo,
-                        etapa=siguiente_etapa,
-                        inicio=timezone.now(),
-                    )
-                trabajo.estado = EstadoTrabajo.EN_PROCESO
-                trabajo.version += 1
-                trabajo.save(update_fields=["etapa_actual", "estado", "version"])
-                messages.success(request, "Diseño aprobado y orden liberada a taller.")
-            else:
-                trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
-                trabajo.version += 1
-                trabajo.save(update_fields=["estado", "version"])
-                messages.warning(request, "Diseño rechazado con observaciones; la orden permanece bloqueada para producción.")
+            nuevo_archivo = Archivo.objects.create(**datos_archivo)
+            registrar_auditoria(
+                usuario=request.user,
+                accion="ARCHIVO_DISENO_SUBIDO",
+                entidad="archivo",
+                id_entidad=nuevo_archivo.id_archivo,
+                valor_nuevo={"trabajo": trabajo.codigo, "archivo": nuevo_archivo.nombre_original},
+            )
+
+            messages.success(request, f"Diseño '{nuevo_archivo.nombre_original}' cargado correctamente.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+        # ------------------------------------------------------------------
+        # 2) APROBAR O RECHAZAR DISEÑO
+        # ------------------------------------------------------------------
+        id_archivo = request.POST.get("id_archivo")
+        resultado = request.POST.get("resultado", "").strip().upper()
+        observacion = request.POST.get("observacion", "").strip()
+
+        archivo = get_object_or_404(Archivo, id_archivo=id_archivo, trabajo=trabajo)
+
+        if resultado not in (ResultadoRevision.APROBADO, ResultadoRevision.RECHAZADO):
+            messages.error(request, "Acción de validación no válida.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+        if resultado == ResultadoRevision.RECHAZADO and not observacion:
+            messages.error(request, "Debes ingresar una observación obligatoria al rechazar el diseño.")
+            return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
+        AprobacionDiseno.objects.create(
+            trabajo=trabajo,
+            archivo=archivo,
+            resultado=resultado,
+            observacion=observacion or None,
+            aprobado_por=request.user,
+        )
+
+        estado_anterior = trabajo.estado
+        if resultado == ResultadoRevision.APROBADO:
+            primera_etapa = (
+                EtapaFlujo.objects.filter(tipo=trabajo.tipo)
+                .order_by("orden")
+                .first()
+            )
+            trabajo.estado = EstadoTrabajo.EN_PROCESO
+            if primera_etapa and not trabajo.etapa_actual:
+                trabajo.etapa_actual = primera_etapa
+            trabajo.version += 1
+            trabajo.save(update_fields=["estado", "etapa_actual", "version"])
+
+            if trabajo.etapa_actual and not RegistroEtapa.objects.filter(
+                trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+            ).exists():
+                RegistroEtapa.objects.create(
+                    trabajo=trabajo,
+                    etapa=trabajo.etapa_actual,
+                    responsable=None,
+                )
 
             registrar_auditoria(
                 usuario=request.user,
-                accion="APROBACION_DISENO",
+                accion="DISENO_APROBADO",
                 entidad="trabajo",
                 id_entidad=trabajo.id_trabajo,
                 valor_anterior={"estado": estado_anterior},
-                valor_nuevo={"resultado": resultado, "estado": trabajo.estado},
+                valor_nuevo={"estado": trabajo.estado, "archivo": archivo.nombre_original},
             )
+            messages.success(request, f"Diseño aprobado en nombre del cliente. Orden {trabajo.codigo} liberada a taller.")
+            return redirect("ficha_trabajo", codigo=trabajo.codigo)
 
-        return redirect("ficha_trabajo", codigo=codigo)
+        # Caso RECHAZADO
+        trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
+        trabajo.version += 1
+        trabajo.save(update_fields=["estado", "version"])
+
+        registrar_auditoria(
+            usuario=request.user,
+            accion="DISENO_RECHAZADO",
+            entidad="trabajo",
+            id_entidad=trabajo.id_trabajo,
+            valor_anterior={"estado": estado_anterior},
+            valor_nuevo={"estado": trabajo.estado, "observacion": observacion},
+        )
+        messages.warning(request, f"Diseño rechazado. Se solicitó corrección: {observacion}")
+        return redirect("ficha_trabajo", codigo=trabajo.codigo)
+
+    archivo_diseno = (
+        Archivo.objects.filter(trabajo=trabajo)
+        .order_by("-subido_en")
+        .first()
+    )
 
     context = {
-        "active_nav": "UI-02",
+        "active_nav": "UI-03",
         "trabajo": trabajo,
         "archivo_diseno": archivo_diseno,
     }

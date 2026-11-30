@@ -20,29 +20,30 @@
 
   <!-- Botones de avance/detención (RF-05) -->
   {% if puede_operar and trabajo.estado == 'DETENIDO' %}
-    <div class="flex flex-wrap gap-2">
-      <form method="POST" action="{% url 'reanudar_trabajo' trabajo.codigo %}">
-        {% csrf_token %}
-        <input type="hidden" name="version" value="{{ trabajo.version }}" />
-        <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl text-xs font-bold shadow-sm">
-          Reanudar trabajo
-        </button>
-      </form>
-    </div>
-  {% elif puede_operar and trabajo.estado not in 'TERMINADO,CANCELADO' %}
-    <div class="flex flex-wrap gap-2">
-      <form method="POST" action="{% url 'completar_etapa' trabajo.codigo %}" id="completarEtapaForm">
-        {% csrf_token %}
-        <input type="hidden" name="version" value="{{ trabajo.version }}" />
-        <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl text-xs font-bold shadow-sm">
-          Completar etapa actual
-        </button>
-      </form>
-
-      <button type="button" id="openDetenerModalBtn" class="px-4 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold">
-        Detener trabajo
+  <div class="flex flex-wrap gap-2">
+    <form method="POST" action="{% url 'reanudar_trabajo' trabajo.codigo %}">
+      {% csrf_token %}
+      <input type="hidden" name="version" value="{{ trabajo.version }}" />
+      <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl text-xs font-bold shadow-sm">
+        Reanudar trabajo
       </button>
-    </div>
+    </form>
+  </div>
+  {% elif puede_operar and trabajo.estado not in 'TERMINADO,CANCELADO' %}
+  <div class="flex flex-wrap gap-2">
+    <form method="POST" action="{% url 'completar_etapa' trabajo.codigo %}" id="completarEtapaForm">
+      {% csrf_token %}
+      <input type="hidden" name="version" value="{{ trabajo.version }}" />
+      <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl text-xs font-bold shadow-sm">
+        Completar etapa actual
+      </button>
+    </form>
+
+    <button type="button" id="openDetenerModalBtn"
+      class="px-4 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold">
+      Detener trabajo
+    </button>
+  </div>
   {% endif %}
 </div>
 
@@ -60,26 +61,26 @@
         <h2 class="text-xs font-bold text-koto-dark">Progreso secuencial de etapas</h2>
 
         {% if request.user.rol.nombre in 'Encargada de producción,Administrador' and trabajo.estado not in 'TERMINADO,CANCELADO' %}
-          <form method="POST" action="{% url 'reasignar_responsable' trabajo.codigo %}" class="flex items-center gap-1.5">
-            {% csrf_token %}
-            <select name="id_responsable" class="koto-input px-2.5 py-1 text-xs rounded-lg font-semibold">
-              {% for op in operarios %}
-                <option value="{{ op.id_usuario }}" {% if registro_actual and registro_actual.responsable_id == op.id_usuario %}selected{% endif %}>
-                  {{ op.nombre }} ({{ op.area.nombre|default:"General" }})
-                </option>
-              {% endfor %}
-            </select>
-            <button type="submit" class="px-3 py-1 rounded-lg bg-koto-dark text-white text-xs font-semibold">Reasignar</button>
-          </form>
+        <form method="POST" action="{% url 'reasignar_responsable' trabajo.codigo %}" class="flex items-center gap-1.5">
+          {% csrf_token %}
+          <select name="id_responsable" class="koto-input px-2.5 py-1 text-xs rounded-lg font-semibold">
+            {% for op in operarios %}
+            <option value="{{ op.id_usuario }}" {% if registro_actual and registro_actual.responsable_id == op.id_usuario %}selected{% endif %}>
+              {{ op.nombre }} ({{ op.area.nombre|default:"General" }})
+            </option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="px-3 py-1 rounded-lg bg-koto-dark text-white text-xs font-semibold">Reasignar</button>
+        </form>
         {% endif %}
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
         {% for etapa in etapas %}
-          <div class="p-3 rounded-xl border {% if etapa.id_etapa == trabajo.etapa_actual_id and trabajo.estado != 'TERMINADO' %}bg-sky-50 border-2 border-koto-cyan text-koto-dark{% elif etapa.orden < trabajo.etapa_actual.orden or trabajo.estado == 'TERMINADO' %}bg-emerald-50 border-emerald-200 text-emerald-900{% else %}bg-slate-50 border-koto-gray text-slate-600{% endif %}">
-            <div class="font-bold">{{ etapa.orden }}. {{ etapa.nombre }}</div>
-            <div class="text-[11px] mt-0.5">Área: {{ etapa.area.nombre }}</div>
-          </div>
+        <div class="p-3 rounded-xl border {% if etapa.id_etapa == trabajo.etapa_actual_id and trabajo.estado != 'TERMINADO' %}bg-sky-50 border-2 border-koto-cyan text-koto-dark{% elif etapa.orden < trabajo.etapa_actual.orden or trabajo.estado == 'TERMINADO' %}bg-emerald-50 border-emerald-200 text-emerald-900{% else %}bg-slate-50 border-koto-gray text-slate-600{% endif %}">
+          <div class="font-bold">{{ etapa.orden }}. {{ etapa.nombre }}</div>
+          <div class="text-[11px] mt-0.5">Área: {{ etapa.area.nombre }}</div>
+        </div>
         {% endfor %}
       </div>
     </div>
@@ -100,19 +101,19 @@
         </div>
 
         {% for reg in historial_etapas %}
-          <div class="p-2.5 rounded-xl {% if not reg.termino %}bg-sky-50 border border-koto-cyan/50{% else %}bg-slate-50{% endif %} flex flex-wrap justify-between gap-2">
-            <div>
-              <strong>{{ reg.etapa.nombre }}:</strong>
-              {% if reg.motivo_detencion %}
-                Detenido · Motivo: <span class="text-rose-800 font-semibold">{{ reg.motivo_detencion }}</span>
-              {% elif reg.termino %}
-                Completado {% if reg.responsable %}por {{ reg.responsable.nombre }}{% endif %}
-              {% else %}
-                En curso {% if reg.responsable %}({{ reg.responsable.nombre }}){% endif %}
-              {% endif %}
-            </div>
-            <span class="text-slate-500 text-[11px] whitespace-nowrap">{{ reg.inicio|date:"Y-m-d H:i" }}</span>
+        <div class="p-2.5 rounded-xl {% if not reg.termino %}bg-sky-50 border border-koto-cyan/50{% else %}bg-slate-50{% endif %} flex flex-wrap justify-between gap-2">
+          <div>
+            <strong>{{ reg.etapa.nombre }}:</strong>
+            {% if reg.motivo_detencion %}
+              Detenido · Motivo: <span class="text-rose-800 font-semibold">{{ reg.motivo_detencion }}</span>
+            {% elif reg.termino %}
+              Completado {% if reg.responsable %}por {{ reg.responsable.nombre }}{% endif %}
+            {% else %}
+              En curso {% if reg.responsable %}({{ reg.responsable.nombre }}){% endif %}
+            {% endif %}
           </div>
+          <span class="text-slate-500 text-[11px] whitespace-nowrap">{{ reg.inicio|date:"Y-m-d H:i" }}</span>
+        </div>
         {% endfor %}
       </div>
     </div>
@@ -124,23 +125,25 @@
       <h2 class="text-xs font-bold text-koto-dark">Archivos adjuntos (SHA-256)</h2>
 
       {% for arc in archivos %}
-        <div class="p-3 rounded-xl bg-slate-50 border border-koto-gray text-xs space-y-2">
-          <div>
-            <div class="font-bold text-koto-mid break-all">{{ arc.nombre_original }}</div>
-            <div class="text-[11px] text-slate-500 mt-0.5">Tipo: {{ arc.get_tipo_display }} · {{ arc.tamano_bytes|filesizeformat }}</div>
-          </div>
-          <a href="{% url 'descargar_archivo_firmado' arc.id_archivo %}" target="_blank" class="block text-center w-full py-2 rounded-lg bg-koto-dark hover:bg-koto-mid text-white text-[11px] font-bold transition">
-            Abrir enlace firmado (5 min)
-          </a>
+      <div class="p-3 rounded-xl bg-slate-50 border border-koto-gray text-xs space-y-2">
+        <div>
+          <div class="font-bold text-koto-mid break-all">{{ arc.nombre_original }}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">Tipo: {{ arc.get_tipo_display }} · {{ arc.tamano_bytes|filesizeformat }}</div>
         </div>
+        <a href="{% url 'descargar_archivo_firmado' arc.id_archivo %}" target="_blank"
+          class="block text-center w-full py-2 rounded-lg bg-koto-dark hover:bg-koto-mid text-white text-[11px] font-bold transition">
+          Abrir enlace firmado (5 min)
+        </a>
+      </div>
       {% empty %}
-        <p class="text-xs text-slate-500">No hay archivos adjuntos en esta orden.</p>
+      <p class="text-xs text-slate-500">No hay archivos adjuntos en esta orden.</p>
       {% endfor %}
 
-      {% if trabajo.estado == 'DISENO_PENDIENTE' and request.user.rol.nombre in 'Vendedor,Encargada de producción,Administrador' %}
-        <a href="{% url 'aprobacion_diseno' trabajo.codigo %}" class="block text-center w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">
-          Ir a aprobación formal (UI-05)
-        </a>
+      {% if trabajo.estado == 'DISENO_PENDIENTE' and request.user.rol.nombre in 'Encargada de producción,Administrador,Vendedor' %}
+      <a href="{% url 'aprobacion_diseno' trabajo.codigo %}"
+        class="block text-center w-full btn-koto-primary px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm">
+        Aprobar / Rechazar Diseño
+      </a>
       {% endif %}
 
       <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
@@ -161,11 +164,14 @@
       <input type="hidden" name="version" value="{{ trabajo.version }}" />
       <div>
         <label for="motivo_detencion" class="block text-xs font-bold text-koto-dark mb-1">Motivo de detención *</label>
-        <input id="motivo_detencion" name="motivo_detencion" type="text" maxlength="100" required placeholder="ej. Falta vinilo adhesivo" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+        <input id="motivo_detencion" name="motivo_detencion" type="text" maxlength="100" required
+          placeholder="ej. Falta vinilo adhesivo" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
       </div>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" id="closeDetenerModalBtn" class="px-3.5 py-2 rounded-xl border border-koto-gray text-xs font-bold text-koto-dark">Cancelar</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Confirmar detención</button>
+        <button type="button" id="closeDetenerModalBtn"
+          class="px-3.5 py-2 rounded-xl border border-koto-gray text-xs font-bold text-koto-dark">Cancelar</button>
+        <button type="submit"
+          class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Confirmar detención</button>
       </div>
     </form>
   </div>
