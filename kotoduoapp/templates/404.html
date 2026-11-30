@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>404 · Página no encontrada · Kotoduo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            koto: {
+              cyan: '#4EB1D6',
+              mid: '#04629B',
+              dark: '#165184',
+              gray: '#D1D3D4',
+              white: '#FFFFFF'
+            }
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="font-sans min-h-screen bg-slate-50 flex items-center justify-center p-4">
+
+  <!-- Contenedor principal centrado y minimalista -->
+  <main class="w-full max-w-md bg-koto-white rounded-2xl border border-koto-gray shadow-sm p-8 text-center">
+    
+    <!-- Logo Kotoduo con fallback SVG -->
+    <div class="inline-flex items-center justify-center mb-6">
+      <img
+        src="https://kotoduo.cl/wp-content/uploads/2021/08/kotoduo-logo-1.jpg"
+        alt="Kotoduo"
+        class="h-11 w-auto object-contain rounded-lg"
+        onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';"
+      />
+      <span style="display:none" class="items-center gap-2">
+        <svg viewBox="0 0 64 64" class="h-10 w-10" aria-label="Logo Kotoduo">
+          <circle cx="32" cy="32" r="28" fill="none" stroke="#D1D3D4" stroke-width="5"/>
+          <polygon points="32,6 58,32 32,32" fill="#4EB1D6"/>
+          <polygon points="6,32 32,32 32,58" fill="#165184"/>
+          <polygon points="32,32 58,32 32,58" fill="#04629B"/>
+          <polygon points="32,6 6,32 32,32" fill="#04629B"/>
+          <text x="23" y="40" fill="#FFFFFF" font-family="Inter, sans-serif" font-weight="800" font-size="24">k</text>
+          <circle cx="43" cy="24" r="3" fill="#FFFFFF"/>
+        </svg>
+        <span class="font-extrabold text-koto-mid tracking-tight text-xl">kotoduo</span>
+      </span>
+    </div>
+
+    <!-- Código 404 y mensaje claro -->
+    <div class="text-6xl sm:text-7xl font-extrabold text-koto-cyan tracking-tight select-none">
+      404
+    </div>
+
+    <h1 class="mt-3 text-lg sm:text-xl font-bold text-koto-dark">
+      Página no encontrada
+    </h1>
+
+    <p class="mt-2 text-xs sm:text-sm text-slate-500 leading-relaxed">
+      La ruta que intentas abrir no existe o fue movida dentro del sistema de seguimiento.
+    </p>
+
+    <!-- Acción de retorno -->
+    <div class="mt-6">
+      <a
+        href="/"
+        class="inline-flex items-center justify-center w-full sm:w-auto px-6 py-2.5 rounded-xl bg-koto-mid hover:bg-koto-dark text-koto-white text-sm font-semibold transition"
+      >
+        Volver al inicio
+      </a>
+    </div>
+
+  </main>
+
+</body>
+</html>
