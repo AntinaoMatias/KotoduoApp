@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Kotoduo · Nueva Orden (UI-04){% endblock %}
+{% block mobile_header_title %}Nueva Orden (UI-04){% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h1 class="text-lg sm:text-xl font-extrabold text-koto-dark">Creación de Orden de Trabajo (UI-04)</h1>
+  <p class="text-xs text-koto-mid">Registro técnico bajo política de minimización de datos (sin montos ni contactos de clientes)</p>
+</div>
+
+<form id="nuevaOrdenForm" method="POST" action="{% url 'nueva_orden' %}" enctype="multipart/form-data" class="bg-white border border-koto-gray rounded-2xl p-4 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-4 shadow-sm">
+  {% csrf_token %}
+
+  <div>
+    <label for="id_tipo" class="block text-xs font-bold text-koto-dark mb-1">Tipo de trabajo *</label>
+    <select id="id_tipo" name="id_tipo" required class="koto-input w-full px-3 py-2 text-xs rounded-xl font-semibold">
+      <option value="">Selecciona un tipo...</option>
+      {% for tp in tipos %}
+        <option value="{{ tp.id_tipo }}">{{ tp.nombre }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div>
+    <label for="ref_venta" class="block text-xs font-bold text-koto-dark mb-1">Referencia de venta (interna)</label>
+    <input id="ref_venta" name="ref_venta" type="text" maxlength="20" placeholder="ej. NV-8850" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+  </div>
+
+  <div>
+    <label for="fecha_compromiso" class="block text-xs font-bold text-koto-dark mb-1">Fecha de compromiso *</label>
+    <input id="fecha_compromiso" name="fecha_compromiso" type="date" required class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+  </div>
+
+  <div class="md:col-span-2">
+    <label for="descripcion" class="block text-xs font-bold text-koto-dark mb-1">Descripción técnica (1 a 200 caracteres) *</label>
+    <input id="descripcion" name="descripcion" type="text" maxlength="200" required placeholder="ej. Camisetas deportivas torneo escolar full sublimado" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+  </div>
+
+  <div class="grid grid-cols-2 gap-2">
+    <div>
+      <label for="cantidad" class="block text-xs font-bold text-koto-dark mb-1">Cantidad (&gt; 0) *</label>
+      <input id="cantidad" name="cantidad" type="number" min="1" required placeholder="120" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+    </div>
+    <div>
+      <label for="medidas" class="block text-xs font-bold text-koto-dark mb-1">Medidas</label>
+      <input id="medidas" name="medidas" type="text" maxlength="200" placeholder="ej. Tallas S a XL" class="koto-input w-full px-3 py-2 text-xs rounded-xl" />
+    </div>
+  </div>
+
+  <!-- Insumos requeridos dinámicos -->
+  <div class="md:col-span-3">
+    <div class="flex items-center justify-between mb-1.5">
+      <label class="text-xs font-bold text-koto-dark">Insumos requeridos</label>
+      <button type="button" id="addInsumoBtn" class="px-2.5 py-1 rounded-lg bg-sky-50 border border-koto-cyan text-[11px] font-bold text-koto-mid hover:bg-sky-100">
+        + Agregar insumo
+      </button>
+    </div>
+
+    <div id="insumosContainer" class="space-y-2">
+      <div class="insumo-row grid grid-cols-12 gap-2">
+        <select name="insumo_id[]" class="koto-input col-span-7 px-3 py-2 text-xs rounded-xl">
+          <option value="">Selecciona insumo (opcional)...</option>
+          {% for ins in insumos %}
+            <option value="{{ ins.id_insumo }}">{{ ins.nombre }} ({{ ins.unidad }})</option>
+          {% endfor %}
+        </select>
+        <input name="insumo_cantidad[]" type="number" step="0.01" min="0.01" placeholder="Cantidad" class="koto-input col-span-4 px-3 py-2 text-xs rounded-xl" />
+        <button type="button" class="remove-insumo-btn col-span-1 rounded-xl border border-koto-gray text-xs font-bold text-slate-500 hover:text-rose-700">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Archivo gráfico adjunto (SEG-07: máx 25 MB) -->
+  <div class="md:col-span-3">
+    <label for="archivo_diseno" class="block text-xs font-bold text-koto-dark mb-1">
+      Archivo gráfico adjunto (PDF, PNG, JPG, SVG, AI · Máx. 25 MB) *
+    </label>
+    <div class="p-4 rounded-xl border-2 border-dashed border-koto-cyan bg-sky-50/40">
+      <input id="archivo_diseno" name="archivo_diseno" type="file" accept=".pdf,.png,.jpg,.jpeg,.svg,.ai" required class="block w-full text-xs text-koto-dark" />
+      <p id="fileInfoText" class="text-[11px] text-koto-mid mt-1.5 font-medium">Ningún archivo seleccionado (máximo 25 MB).</p>
+    </div>
+  </div>
+
+  <div class="md:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-koto-gray/60">
+    <span class="text-xs text-koto-mid font-medium">Estado inicial automático: <strong>DISENO_PENDIENTE</strong></span>
+    <button type="submit" class="btn-koto-primary px-6 py-2.5 rounded-xl text-xs font-bold shadow-sm">
+      Guardar Orden
+    </button>
+  </div>
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/nueva_orden.js' %}" defer></script>
+{% endblock %}

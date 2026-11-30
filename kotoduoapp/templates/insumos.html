@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Kotoduo · Insumos Críticos (UI-06){% endblock %}
+{% block mobile_header_title %}Insumos Críticos{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h1 class="text-lg sm:text-xl font-extrabold text-koto-dark">Reporte Rápido de Insumos Críticos (UI-06)</h1>
+  <p class="text-xs text-koto-mid">Registro en máximo 3 acciones con bloqueo de alertas activas duplicadas (RF-14)</p>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+  <!-- Formulario de reporte rápido -->
+  <div class="lg:col-span-2 bg-white border border-koto-gray rounded-2xl p-4 space-y-3 shadow-sm">
+    <h2 class="text-xs font-bold text-koto-dark">Nueva alerta de stock crítico</h2>
+
+    <form method="POST" action="{% url 'insumos' %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label for="id_insumo" class="block text-xs font-bold text-koto-dark mb-1">1. Insumo *</label>
+        <select id="id_insumo" name="id_insumo" required class="koto-input w-full px-3 py-2 text-xs rounded-xl font-semibold">
+          <option value="">Selecciona el insumo...</option>
+          {% for ins in insumos %}
+            <option value="{{ ins.id_insumo }}">{{ ins.nombre }} ({{ ins.unidad }})</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label for="id_trabajo" class="block text-xs font-bold text-koto-dark mb-1">Orden afectada (opcional)</label>
+        <select id="id_trabajo" name="id_trabajo" class="koto-input w-full px-3 py-2 text-xs rounded-xl">
+          <option value="">Sin orden específica (opcional)</option>
+          {% for t in trabajos_activos %}
+            <option value="{{ t.id_trabajo }}">{{ t.codigo }} · {{ t.tipo.nombre }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <span class="block text-xs font-bold text-koto-dark mb-1">2. Nivel de urgencia</span>
+        <div class="grid grid-cols-2 gap-2 text-xs font-bold" id="urgenciaGroup">
+          <button type="button" data-urgencia="Agotado" class="urgencia-btn py-2 rounded-xl bg-rose-600 text-white">Agotado</button>
+          <button type="button" data-urgencia="Stock bajo" class="urgencia-btn py-2 rounded-xl border border-koto-gray text-koto-dark bg-white">Stock bajo</button>
+        </div>
+        <input type="hidden" name="urgencia" id="urgenciaInput" value="Agotado" />
+      </div>
+
+      <button type="submit" class="btn-koto-primary w-full py-2.5 rounded-xl text-xs font-bold shadow-sm">
+        3. Enviar alerta a Administración
+      </button>
+    </form>
+  </div>
+
+  <!-- Panel de alertas activas / resueltas -->
+  <div class="lg:col-span-3 bg-white border border-koto-gray rounded-2xl p-4 shadow-sm">
+    <h2 class="text-xs font-bold text-koto-dark mb-3">Panel de alertas (ACTIVA / RESUELTA)</h2>
+    <div class="space-y-2.5 text-xs">
+      {% for alerta in alertas %}
+        {% if alerta.estado == 'ACTIVA' %}
+          <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-bold text-rose-900">{{ alerta.insumo.nombre }} · (ACTIVA)</div>
+              <div class="text-[11px] text-rose-800">
+                {% if alerta.trabajo %}Orden {{ alerta.trabajo.codigo }} · {% endif %}
+                Reportado por {{ alerta.reportado_por.nombre }} · {{ alerta.creada_en|date:"Y-m-d H:i" }}
+              </div>
+            </div>
+            {% if request.user.rol.nombre in 'Encargada de producción,Administrador' %}
+              <form method="POST" action="{% url 'resolver_alerta_insumo' alerta.id_alerta %}">
+                {% csrf_token %}
+                <button type="submit" class="px-3 py-1.5 rounded-xl bg-koto-dark hover:bg-koto-mid text-white text-[11px] font-bold whitespace-nowrap">
+                  Marcar repuesto
+                </button>
+              </form>
+            {% endif %}
+          </div>
+        {% else %}
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-bold text-emerald-900">{{ alerta.insumo.nombre }} · RESUELTA</div>
+              <div class="text-[11px] text-emerald-800">
+                Repuesto confirmado por {{ alerta.resuelta_por.nombre }} · {{ alerta.resuelta_en|date:"Y-m-d H:i" }}
+              </div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-200 text-emerald-900 text-[10px] font-bold whitespace-nowrap">RESUELTA</span>
+          </div>
+        {% endif %}
+      {% empty %}
+        <p class="text-xs text-slate-500">No hay alertas de insumos registradas.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/insumos.js' %}" defer></script>
+{% endblock %}

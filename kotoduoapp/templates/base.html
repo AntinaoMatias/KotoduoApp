@@ -1,0 +1,108 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Kotoduo App{% endblock %}</title>
+
+  <link rel="icon" type="image/png" href="{% static 'img/image.png' %}" />
+  <link rel="apple-touch-icon" href="{% static 'img/image.png' %}" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <link rel="stylesheet" href="{% static 'css/app.css' %}" />
+  {% block extra_css %}{% endblock %}
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row">
+
+  <!-- Barra superior móvil (< 1024px, adaptable desde 360px) -->
+  <header class="lg:hidden sticky top-0 z-30 bg-white border-b border-koto-gray px-3.5 py-2.5 flex items-center justify-between shadow-sm">
+    <div class="flex items-center gap-2.5">
+      <button type="button" id="mobileMenuBtn" aria-label="Abrir menú" class="p-1.5 rounded-lg border border-koto-gray text-koto-dark">
+        ☰
+      </button>
+      <img src="{% static 'img/image.png' %}" alt="Kotoduo" class="h-7 w-auto object-contain rounded" />
+      <div>
+        <div class="text-xs font-extrabold text-koto-dark leading-none">{% block mobile_header_title %}Kotoduo App{% endblock %}</div>
+        <div class="text-[10px] text-koto-mid mt-0.5">
+          {{ request.user.nombre }} · {{ request.user.rol.nombre }}
+        </div>
+      </div>
+    </div>
+    <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-50 text-koto-mid border border-koto-cyan font-semibold">PWA</span>
+  </header>
+
+  <!-- Sidebar lateral (PC fijo, Móvil desplegable) -->
+  <aside id="appSidebar" class="hidden lg:flex fixed lg:static inset-y-0 left-0 z-40 w-60 bg-koto-dark text-white flex-col justify-between shrink-0 shadow-xl lg:shadow-none">
+    <div>
+      <div class="p-4 bg-white border-b border-koto-gray flex items-center justify-between lg:justify-center">
+        <a href="{% url 'lista_trabajos' %}" class="inline-flex items-center gap-2">
+          <img src="{% static 'img/image.png' %}" alt="Kotoduo Productora Publicitaria" class="h-9 w-auto object-contain rounded" />
+        </a>
+        <button type="button" id="closeMobileMenuBtn" class="lg:hidden text-koto-dark font-bold px-2 py-1">✕</button>
+      </div>
+
+      <nav class="p-3 space-y-1">
+        <a href="{% url 'lista_trabajos' %}" class="block px-3 py-2.5 rounded-lg text-xs font-semibold {% if active_nav == 'UI-02' %}nav-link-active{% else %}text-sky-100/90 hover:bg-white/10{% endif %}">
+          Órdenes (UI-02)
+        </a>
+
+        {% if request.user.rol.nombre in 'Vendedor,Encargada de producción,Administrador' %}
+        <a href="{% url 'nueva_orden' %}" class="block px-3 py-2.5 rounded-lg text-xs font-semibold {% if active_nav == 'UI-04' %}nav-link-active{% else %}text-sky-100/90 hover:bg-white/10{% endif %}">
+          Nueva Orden (UI-04)
+        </a>
+        {% endif %}
+
+        {% if request.user.rol.nombre in 'Operario,Encargada de producción,Administrador' %}
+        <a href="{% url 'insumos' %}" class="block px-3 py-2.5 rounded-lg text-xs font-semibold {% if active_nav == 'UI-06' %}nav-link-active{% else %}text-sky-100/90 hover:bg-white/10{% endif %}">
+          Insumos Críticos (UI-06)
+        </a>
+        {% endif %}
+
+        {% if request.user.rol.nombre in 'Encargada de producción,Administrador' %}
+        <a href="{% url 'tablero_admin' %}" class="block px-3 py-2.5 rounded-lg text-xs font-semibold {% if active_nav == 'UI-07' %}nav-link-active{% else %}text-sky-100/90 hover:bg-white/10{% endif %}">
+          Tablero y Admin (UI-07)
+        </a>
+        {% endif %}
+      </nav>
+    </div>
+
+    <div class="p-3.5 border-t border-white/15 space-y-2.5">
+      <div>
+        <div class="text-xs font-bold text-white">{{ request.user.nombre }}</div>
+        <div class="text-[11px] text-koto-cyan">
+          {{ request.user.rol.nombre }}{% if request.user.area %} · {{ request.user.area.nombre }}{% endif %}
+        </div>
+      </div>
+      <form method="POST" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="w-full py-1.5 px-3 rounded-lg bg-white/10 hover:bg-rose-600 text-white text-xs font-semibold transition">
+          Cerrar sesión
+        </button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Contenido principal -->
+  <main class="flex-1 p-3.5 sm:p-6 max-w-7xl w-full mx-auto">
+    {% if messages %}
+      <div class="space-y-2 mb-4">
+        {% for message in messages %}
+          <div role="alert" class="p-3 rounded-xl text-xs font-semibold border {% if message.tags == 'error' %}bg-rose-50 border-rose-300 text-rose-900{% elif message.tags == 'warning' %}bg-amber-50 border-amber-300 text-amber-900{% else %}bg-emerald-50 border-emerald-300 text-emerald-900{% endif %}">
+            {{ message }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="{% static 'js/app.js' %}" defer></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

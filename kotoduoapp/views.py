@@ -1,20 +1,51 @@
+import hashlib
+import os
 from datetime import timedelta
-from django.shortcuts import render, redirect
+from django.conf import settings
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.password_validation import validate_password
+from django.db import transaction
+from django.db.models import Q
+from django.http import FileResponse, HttpResponseForbidden
+from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.cache import never_cache
-from .models import Usuario, EventoAuditoria, Trabajo
+from django.views.decorators.http import require_http_methods, require_POST
+
+from .models import (
+    Rol,
+    Area,
+    Usuario,
+    TipoTrabajo,
+    EtapaFlujo,
+    Trabajo,
+    EstadoTrabajo,
+    RegistroEtapa,
+    Archivo,
+    TipoArchivo,
+    AprobacionDiseno,
+    ResultadoRevision,
+    Insumo,
+    TrabajoInsumo,
+    AlertaInsumo,
+    EstadoAlerta,
+    EventoAuditoria,
+)
 
 MAX_INTENTOS_FALLIDOS = 5
 MINUTOS_BLOQUEO = 15
+MAX_TAMANO_ARCHIVO = 26214400  # 25 MB (SEG-07)
+EXTENSIONES_PERMITIDAS = {".pdf", ".png", ".jpg", ".jpeg", ".svg", ".ai"}
 
 
+# ==============================================================================
+# UTILIDADES DE AUDITORÍA Y SEGURIDAD (OWASP)
+# ==============================================================================
 def registrar_auditoria(usuario, accion, entidad, id_entidad, valor_anterior=None, valor_nuevo=None):
-    """
-    Inserta un registro inmutable en evento_auditoria (RNF-05 / SEG-12).
-    """
     EventoAuditoria.objects.create(
         usuario=usuario,
         accion=accion,
@@ -25,10 +56,38 @@ def registrar_auditoria(usuario, accion, entidad, id_entidad, valor_anterior=Non
     )
 
 
+def denegar_acceso(request, entidad, id_entidad="0", detalle="Acceso denegado por matriz de permisos"):
+    """
+    Registra intento no autorizado en evento_auditoria y retorna HTTP 403 (SEG-01 / CP-05).
+    """
+    registrar_auditoria(
+        usuario=request.user,
+        accion="ACCESO_DENEGADO",
+        entidad=entidad,
+        id_entidad=id_entidad,
+        valor_nuevo={"detalle": detalle, "rol": request.user.rol.nombre},
+    )
+    return HttpResponseForbidden("Acceso Denegado (HTTP 403): No tienes permisos para esta acción.")
+
+
+def usuario_puede_operar_etapa(usuario, trabajo):
+    """
+    Verifica matriz RBAC + restricción por área (SEG-01).
+    """
+    rol = usuario.rol.nombre
+    if rol in ("Administrador", "Encargada de producción"):
+        return True
+    if rol == "Operario" and usuario.area_id and usuario.area_id == trabajo.etapa_actual.area_id:
+        return True
+    return False
+
+
+# ==============================================================================
+# UI-01: INICIO Y CIERRE DE SESIÓN (INTACTO)
+# ==============================================================================
 @never_cache
 @require_http_methods(["GET", "POST"])
 def login_view(request):
-    # Si ya tiene sesión activa, redirige directo a UI-02
     if request.user.is_authenticated:
         return redirect("lista_trabajos")
 
@@ -46,13 +105,10 @@ def login_view(request):
         usuario_obj = Usuario.objects.select_related("rol", "area").filter(usuario=username).first()
         ahora = timezone.now()
 
-        # 1. Verificar si el usuario existe y está activo
         if not usuario_obj or not usuario_obj.activo:
-            # Mensaje genérico para evitar enumeración de cuentas (SEG-02)
             context["error_msg"] = "Credenciales inválidas."
             return render(request, "index.html", context)
 
-        # 2. Verificar si la cuenta está bloqueada temporalmente (SEG-02 / CP-02)
         if usuario_obj.bloqueado_hasta and usuario_obj.bloqueado_hasta > ahora:
             context["error_msg"] = (
                 "Cuenta bloqueada temporalmente tras superar el límite de 5 intentos fallidos. "
@@ -61,19 +117,16 @@ def login_view(request):
             context["cuenta_bloqueada"] = True
             return render(request, "index.html", context)
 
-        # Si el tiempo de bloqueo ya expiró, reiniciamos el contador
         if usuario_obj.bloqueado_hasta and usuario_obj.bloqueado_hasta <= ahora:
             usuario_obj.intentos_fallidos = 0
             usuario_obj.bloqueado_hasta = None
             usuario_obj.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
 
-        # 3. Verificar contraseña usando Argon2id (check_password)
         if usuario_obj.check_password(password):
             usuario_obj.intentos_fallidos = 0
             usuario_obj.bloqueado_hasta = None
             usuario_obj.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
 
-            # Inicia sesión segura (Django rota automáticamente el ID de sesión)
             login(request, usuario_obj, backend="django.contrib.auth.backends.ModelBackend")
 
             registrar_auditoria(
@@ -85,7 +138,6 @@ def login_view(request):
             )
             return redirect("lista_trabajos")
 
-        # 4. Contraseña incorrecta: incrementar intentos fallidos
         usuario_obj.intentos_fallidos += 1
         datos_auditoria = {"intento": usuario_obj.intentos_fallidos}
 
@@ -137,10 +189,678 @@ def logout_view(request):
     return redirect("login")
 
 
+# ==============================================================================
+# UI-02: LISTA Y BÚSQUEDA DE TRABAJOS (RF-03, RF-10)
+# ==============================================================================
 @login_required
 def lista_trabajos(request):
-    """
-    Vista inicial de UI-02 para verificar el inicio de sesión y los datos cargados.
-    """
+    q = request.GET.get("q", "").strip()
+    estado = request.GET.get("estado", "").strip()
+    area_id = request.GET.get("area", "").strip()
+    responsable_id = request.GET.get("responsable", "").strip()
+    tipo_id = request.GET.get("tipo", "").strip()
+
+    trabajos = Trabajo.objects.select_related(
+        "tipo", "etapa_actual", "etapa_actual__area", "creado_por"
+    ).all()
+
+    if q:
+        trabajos = trabajos.filter(
+            Q(codigo__icontains=q)
+            | Q(descripcion__icontains=q)
+            | Q(ref_venta__icontains=q)
+        )
+    if estado:
+        trabajos = trabajos.filter(estado=estado)
+    if area_id.isdigit():
+        trabajos = trabajos.filter(etapa_actual__area_id=int(area_id))
+    if tipo_id.isdigit():
+        trabajos = trabajos.filter(tipo_id=int(tipo_id))
+    if responsable_id.isdigit():
+        trabajos = trabajos.filter(
+            registros_etapa__responsable_id=int(responsable_id),
+            registros_etapa__termino__isnull=True,
+        ).distinct()
+
+    context = {
+        "active_nav": "UI-02",
+        "trabajos": trabajos,
+        "areas": Area.objects.all(),
+        "tipos": TipoTrabajo.objects.filter(activo=True),
+        "responsables": Usuario.objects.filter(activo=True),
+        "filtros": {
+            "q": q,
+            "estado": estado,
+            "area": area_id,
+            "responsable": responsable_id,
+            "tipo": tipo_id,
+        },
+    }
+    return render(request, "trabajos.html", context)
+
+
+# ==============================================================================
+# UI-03: FICHA DE TRABAJO Y AVANCE DE ETAPA (RF-04, RF-05, RF-06, SEG-13)
+# ==============================================================================
+@login_required
+def ficha_trabajo(request, codigo):
+    trabajo = get_object_or_404(
+        Trabajo.objects.select_related("tipo", "etapa_actual", "etapa_actual__area", "creado_por"),
+        codigo=codigo,
+    )
+    etapas = EtapaFlujo.objects.select_related("area").filter(tipo=trabajo.tipo).order_by("orden")
+    historial_etapas = (
+        RegistroEtapa.objects.select_related("etapa", "responsable")
+        .filter(trabajo=trabajo)
+        .order_by("inicio")
+    )
+    registro_actual = historial_etapas.filter(etapa=trabajo.etapa_actual, termino__isnull=True).last()
+    insumos_trabajo = TrabajoInsumo.objects.select_related("insumo").filter(trabajo=trabajo)
+    archivos = Archivo.objects.filter(trabajo=trabajo).order_by("-subido_en")
+    operarios = Usuario.objects.select_related("area", "rol").filter(activo=True)
+
+    context = {
+        "active_nav": "UI-02",
+        "trabajo": trabajo,
+        "etapas": etapas,
+        "historial_etapas": historial_etapas,
+        "registro_actual": registro_actual,
+        "insumos_trabajo": insumos_trabajo,
+        "archivos": archivos,
+        "operarios": operarios,
+        "puede_operar": usuario_puede_operar_etapa(request.user, trabajo),
+    }
+    return render(request, "ficha_trabajo.html", context)
+
+
+@login_required
+@require_POST
+def completar_etapa(request, codigo):
+    trabajo = get_object_or_404(
+        Trabajo.objects.select_related("tipo", "etapa_actual", "etapa_actual__area"),
+        codigo=codigo,
+    )
+
+    # 1. Verificar permiso por rol y área (SEG-01 / CP-05)
+    if not usuario_puede_operar_etapa(request.user, trabajo):
+        return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de completar etapa sin permiso de área/rol")
+
+    # 2. Verificar bloqueo por diseño pendiente de aprobación (RF-12 / CP-06)
+    if trabajo.estado == EstadoTrabajo.DISENO_PENDIENTE or trabajo.etapa_actual.requiere_aprobacion:
+        tiene_aprobacion = AprobacionDiseno.objects.filter(
+            trabajo=trabajo, resultado=ResultadoRevision.APROBADO
+        ).exists()
+        if not tiene_aprobacion:
+            messages.error(request, "Operación bloqueada: Diseño pendiente de aprobación en UI-05.")
+            return redirect("ficha_trabajo", codigo=codigo)
+
+    # 3. Verificar control de concurrencia optimista (SEG-13 / CP-18)
+    try:
+        version_enviada = int(request.POST.get("version", 0))
+    except ValueError:
+        version_enviada = 0
+
+    if version_enviada != trabajo.version:
+        messages.error(request, "Conflicto de versión (HTTP 409): El trabajo ya fue actualizado por otro usuario.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    ahora = timezone.now()
+    siguiente_etapa = (
+        EtapaFlujo.objects.filter(tipo=trabajo.tipo, orden__gt=trabajo.etapa_actual.orden)
+        .order_by("orden")
+        .first()
+    )
+
+    with transaction.atomic():
+        # Cerrar registro de etapa actual
+        reg_actual = RegistroEtapa.objects.filter(
+            trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+        ).last()
+        if reg_actual:
+            reg_actual.termino = ahora
+            reg_actual.responsable = reg_actual.responsable or request.user
+            reg_actual.save(update_fields=["termino", "responsable"])
+
+        estado_anterior = {"etapa": trabajo.etapa_actual.nombre, "estado": trabajo.estado}
+
+        if siguiente_etapa:
+            trabajo.etapa_actual = siguiente_etapa
+            trabajo.estado = EstadoTrabajo.EN_PROCESO
+            RegistroEtapa.objects.create(
+                trabajo=trabajo,
+                etapa=siguiente_etapa,
+                inicio=ahora,
+            )
+            msg = f"Etapa completada y registrada en bitácora. Siguiente: {siguiente_etapa.nombre}."
+        else:
+            trabajo.estado = EstadoTrabajo.TERMINADO
+            msg = "Última etapa completada. Orden marcada como TERMINADA."
+
+        trabajo.version += 1
+        trabajo.save(update_fields=["etapa_actual", "estado", "version"])
+
+        registrar_auditoria(
+            usuario=request.user,
+            accion="CAMBIO_ESTADO",
+            entidad="trabajo",
+            id_entidad=trabajo.id_trabajo,
+            valor_anterior=estado_anterior,
+            valor_nuevo={"etapa": trabajo.etapa_actual.nombre, "estado": trabajo.estado},
+        )
+
+    messages.success(request, msg)
+    return redirect("ficha_trabajo", codigo=codigo)
+
+
+@login_required
+@require_POST
+def detener_trabajo(request, codigo):
+    trabajo = get_object_or_404(Trabajo.objects.select_related("etapa_actual"), codigo=codigo)
+
+    if not usuario_puede_operar_etapa(request.user, trabajo):
+        return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de detener trabajo sin permiso")
+
+    motivo = request.POST.get("motivo_detencion", "").strip()
+    if not motivo:
+        messages.error(request, "El motivo de detención es obligatorio.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    try:
+        version_enviada = int(request.POST.get("version", 0))
+    except ValueError:
+        version_enviada = 0
+
+    if version_enviada != trabajo.version:
+        messages.error(request, "Conflicto de versión (HTTP 409): El trabajo ya fue actualizado por otro usuario.")
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    with transaction.atomic():
+        reg_actual = RegistroEtapa.objects.filter(
+            trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+        ).last()
+        if reg_actual:
+            reg_actual.motivo_detencion = motivo[:100]
+            reg_actual.save(update_fields=["motivo_detencion"])
+
+        estado_anterior = {"estado": trabajo.estado}
+        trabajo.estado = EstadoTrabajo.DETENIDO
+        trabajo.version += 1
+        trabajo.save(update_fields=["estado", "version"])
+
+        registrar_auditoria(
+            usuario=request.user,
+            accion="DETENCION_TRABAJO",
+            entidad="trabajo",
+            id_entidad=trabajo.id_trabajo,
+            valor_anterior=estado_anterior,
+            valor_nuevo={"estado": "DETENIDO", "motivo": motivo[:100]},
+        )
+
+    messages.warning(request, f"Orden {trabajo.codigo} detenida: {motivo}")
+    return redirect("ficha_trabajo", codigo=codigo)
+
+
+@login_required
+@require_POST
+def reasignar_responsable(request, codigo):
+    if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "trabajo", codigo, "Reasignación restringida a Coordinación/Admin")
+
+    trabajo = get_object_or_404(Trabajo, codigo=codigo)
+    responsable_id = request.POST.get("id_responsable")
+    nuevo_responsable = get_object_or_404(Usuario, id_usuario=responsable_id, activo=True)
+
+    reg_actual = RegistroEtapa.objects.filter(
+        trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+    ).last()
+    if not reg_actual:
+        reg_actual = RegistroEtapa.objects.create(
+            trabajo=trabajo,
+            etapa=trabajo.etapa_actual,
+            inicio=timezone.now(),
+        )
+
+    anterior = reg_actual.responsable.usuario if reg_actual.responsable else None
+    reg_actual.responsable = nuevo_responsable
+    reg_actual.save(update_fields=["responsable"])
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="REASIGNACION",
+        entidad="trabajo",
+        id_entidad=trabajo.id_trabajo,
+        valor_anterior={"responsable": anterior},
+        valor_nuevo={"responsable": nuevo_responsable.usuario},
+    )
+
+    messages.success(request, f"Responsable actualizado a {nuevo_responsable.nombre}.")
+    return redirect("ficha_trabajo", codigo=codigo)
+
+
+# ==============================================================================
+# DESCARGA PRIVADA CON URL FIRMADA TEMPORAL DE 5 MINUTOS (SEG-08 / CP-13)
+# ==============================================================================
+@login_required
+def descargar_archivo_firmado(request, id_archivo):
+    archivo = get_object_or_404(Archivo.objects.select_related("trabajo"), id_archivo=id_archivo)
+
+    # Generar token firmado válido por 300 segundos (5 minutos)
+    token = signing.dumps({"archivo_id": str(archivo.id_archivo), "user_id": request.user.id_usuario}, salt="kotoduo-archivo")
+    return redirect("servir_archivo_token", token=token)
+
+
+@login_required
+def servir_archivo_token(request, token):
+    try:
+        data = signing.loads(token, salt="kotoduo-archivo", max_age=300)  # 5 minutos exactos
+    except signing.SignatureExpired:
+        return HttpResponseForbidden("Enlace firmado expirado (máximo 5 minutos).")
+    except signing.BadSignature:
+        return HttpResponseForbidden("Enlace firmado inválido.")
+
+    if data.get("user_id") != request.user.id_usuario:
+        return HttpResponseForbidden("El enlace pertenece a otra sesión.")
+
+    archivo = get_object_or_404(Archivo, id_archivo=data["archivo_id"])
+    if not archivo.clave_objeto or not os.path.exists(archivo.clave_objeto.path):
+        messages.error(request, "El archivo físico aún no ha sido cargado en el almacenamiento privado.")
+        return redirect("ficha_trabajo", codigo=archivo.trabajo.codigo)
+
+    return FileResponse(
+        open(archivo.clave_objeto.path, "rb"),
+        as_attachment=False,
+        filename=archivo.nombre_original,
+    )
+
+
+# ==============================================================================
+# UI-04: CREACIÓN DE ORDEN DE TRABAJO (RF-01, RNF-04, SEG-07)
+# ==============================================================================
+@login_required
+@require_http_methods(["GET", "POST"])
+def nueva_orden(request):
+    if request.user.rol.nombre not in ("Vendedor", "Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "trabajo", "nueva", "Perfil sin permiso para crear órdenes")
+
+    if request.method == "POST":
+        id_tipo = request.POST.get("id_tipo")
+        ref_venta = request.POST.get("ref_venta", "").strip() or None
+        fecha_compromiso = request.POST.get("fecha_compromiso")
+        descripcion = request.POST.get("descripcion", "").strip()
+        medidas = request.POST.get("medidas", "").strip() or None
+        archivo_subido = request.FILES.get("archivo_diseno")
+
+        try:
+            cantidad = int(request.POST.get("cantidad", 0))
+        except ValueError:
+            cantidad = 0
+
+        if not id_tipo or not fecha_compromiso or not descripcion or cantidad <= 0 or not archivo_subido:
+            messages.error(request, "Complete los campos obligatorios y adjunte el archivo de diseño.")
+            return redirect("nueva_orden")
+
+        # Validar extensión y tamaño máximo 25 MB (SEG-07 / CP-12)
+        ext = os.path.splitext(archivo_subido.name)[1].lower()
+        if ext not in EXTENSIONES_PERMITIDAS or archivo_subido.size > MAX_TAMANO_ARCHIVO:
+            messages.error(request, "Formato o tamaño de archivo no permitido (solo PDF, PNG, JPG, SVG, AI hasta 25 MB).")
+            return redirect("nueva_orden")
+
+        tipo = get_object_or_404(TipoTrabajo, id_tipo=id_tipo, activo=True)
+        primera_etapa = EtapaFlujo.objects.filter(tipo=tipo).order_by("orden").first()
+        if not primera_etapa:
+            messages.error(request, "El tipo de trabajo seleccionado no tiene etapas configuradas.")
+            return redirect("nueva_orden")
+
+        # Calcular SHA-256 antes de guardar
+        sha256 = hashlib.sha256()
+        for chunk in archivo_subido.chunks():
+            sha256.update(chunk)
+        hash_hex = sha256.hexdigest()
+
+        # Generar correlativo OT-AAAA-NNNN
+        anio = timezone.now().year
+        ultimo = Trabajo.objects.filter(codigo__startswith=f"OT-{anio}-").order_by("-id_trabajo").first()
+        siguiente_num = (int(ultimo.codigo.split("-")[-1]) + 1) if ultimo else 109
+        codigo_ot = f"OT-{anio}-{siguiente_num:04d}"
+
+        estado_inicial = (
+            EstadoTrabajo.DISENO_PENDIENTE
+            if primera_etapa.requiere_aprobacion
+            else EstadoTrabajo.EN_PROCESO
+        )
+
+        with transaction.atomic():
+            trabajo = Trabajo.objects.create(
+                codigo=codigo_ot,
+                tipo=tipo,
+                descripcion=descripcion[:200],
+                cantidad=cantidad,
+                medidas=medidas,
+                ref_venta=ref_venta,
+                fecha_compromiso=fecha_compromiso,
+                estado=estado_inicial,
+                etapa_actual=primera_etapa,
+                creado_por=request.user,
+            )
+
+            RegistroEtapa.objects.create(
+                trabajo=trabajo,
+                etapa=primera_etapa,
+                responsable=request.user,
+                inicio=timezone.now(),
+            )
+
+            # Guardar metadatos + archivo privado (FileField)
+            Archivo.objects.create(
+                trabajo=trabajo,
+                tipo=TipoArchivo.DISENO,
+                nombre_original=archivo_subido.name[:150],
+                clave_objeto=archivo_subido,
+                mime=archivo_subido.content_type or "application/octet-stream",
+                tamano_bytes=archivo_subido.size,
+                hash_sha256=hash_hex,
+                subido_por=request.user,
+            )
+
+            # Guardar insumos requeridos (N:M)
+            insumo_ids = request.POST.getlist("insumo_id[]")
+            cantidades = request.POST.getlist("insumo_cantidad[]")
+            for ins_id, cant in zip(insumo_ids, cantidades):
+                if ins_id and cant:
+                    try:
+                        cant_val = float(cant)
+                        if cant_val > 0:
+                            TrabajoInsumo.objects.update_or_create(
+                                trabajo=trabajo,
+                                insumo_id=int(ins_id),
+                                defaults={"cantidad": cant_val},
+                            )
+                    except ValueError:
+                        continue
+
+            registrar_auditoria(
+                usuario=request.user,
+                accion="CREACION_TRABAJO",
+                entidad="trabajo",
+                id_entidad=trabajo.id_trabajo,
+                valor_nuevo={"codigo": trabajo.codigo, "estado": trabajo.estado},
+            )
+
+        messages.success(request, f"Orden {trabajo.codigo} creada en estado {trabajo.get_estado_display()}.")
+        return redirect("lista_trabajos")
+
+    context = {
+        "active_nav": "UI-04",
+        "tipos": TipoTrabajo.objects.filter(activo=True),
+        "insumos": Insumo.objects.all().order_by("nombre"),
+    }
+    return render(request, "nueva_orden.html", context)
+
+
+# ==============================================================================
+# UI-05: APROBACIÓN FORMAL DE DISEÑO (RF-12 / CP-07)
+# ==============================================================================
+@login_required
+@require_http_methods(["GET", "POST"])
+def aprobacion_diseno(request, codigo):
+    if request.user.rol.nombre not in ("Vendedor", "Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "aprobacion_diseno", codigo, "Operario bloqueado en UI-05")
+
+    trabajo = get_object_or_404(Trabajo.objects.select_related("tipo", "etapa_actual"), codigo=codigo)
+    archivo_diseno = Archivo.objects.filter(trabajo=trabajo, tipo=TipoArchivo.DISENO).order_by("-subido_en").first()
+
+    if request.method == "POST":
+        if not archivo_diseno:
+            messages.error(request, "No existe archivo gráfico adjunto para validar.")
+            return redirect("aprobacion_diseno", codigo=codigo)
+
+        resultado = request.POST.get("resultado")
+        observacion = request.POST.get("observacion", "").strip()
+
+        if resultado == ResultadoRevision.RECHAZADO and not observacion:
+            messages.error(request, "La observación es obligatoria al rechazar un diseño.")
+            return redirect("aprobacion_diseno", codigo=codigo)
+
+        with transaction.atomic():
+            AprobacionDiseno.objects.update_or_create(
+                archivo=archivo_diseno,
+                defaults={
+                    "trabajo": trabajo,
+                    "aprobado_por": request.user,
+                    "resultado": resultado,
+                    "observacion": observacion or None,
+                },
+            )
+
+            estado_anterior = trabajo.estado
+            if resultado == ResultadoRevision.APROBADO:
+                siguiente_etapa = (
+                    EtapaFlujo.objects.filter(tipo=trabajo.tipo, orden__gt=trabajo.etapa_actual.orden)
+                    .order_by("orden")
+                    .first()
+                )
+                reg_diseno = RegistroEtapa.objects.filter(
+                    trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
+                ).last()
+                if reg_diseno:
+                    reg_diseno.termino = timezone.now()
+                    reg_diseno.save(update_fields=["termino"])
+
+                if siguiente_etapa:
+                    trabajo.etapa_actual = siguiente_etapa
+                    RegistroEtapa.objects.create(
+                        trabajo=trabajo,
+                        etapa=siguiente_etapa,
+                        inicio=timezone.now(),
+                    )
+                trabajo.estado = EstadoTrabajo.EN_PROCESO
+                trabajo.version += 1
+                trabajo.save(update_fields=["etapa_actual", "estado", "version"])
+                messages.success(request, "Diseño aprobado y orden liberada a taller.")
+            else:
+                trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
+                trabajo.version += 1
+                trabajo.save(update_fields=["estado", "version"])
+                messages.warning(request, "Diseño rechazado con observaciones; la orden permanece bloqueada para producción.")
+
+            registrar_auditoria(
+                usuario=request.user,
+                accion="APROBACION_DISENO",
+                entidad="trabajo",
+                id_entidad=trabajo.id_trabajo,
+                valor_anterior={"estado": estado_anterior},
+                valor_nuevo={"resultado": resultado, "estado": trabajo.estado},
+            )
+
+        return redirect("ficha_trabajo", codigo=codigo)
+
+    context = {
+        "active_nav": "UI-02",
+        "trabajo": trabajo,
+        "archivo_diseno": archivo_diseno,
+    }
+    return render(request, "aprobacion_diseno.html", context)
+
+
+# ==============================================================================
+# UI-06: REPORTE RÁPIDO DE INSUMOS CRÍTICOS (RF-14 / CP-15)
+# ==============================================================================
+@login_required
+@require_http_methods(["GET", "POST"])
+def insumos_view(request):
+    if request.user.rol.nombre not in ("Operario", "Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "alerta_insumo", "0", "Perfil sin permiso en UI-06")
+
+    if request.method == "POST":
+        id_insumo = request.POST.get("id_insumo")
+        id_trabajo = request.POST.get("id_trabajo") or None
+
+        if not id_insumo:
+            messages.error(request, "Debes seleccionar un insumo válido.")
+            return redirect("insumos")
+
+        # Evitar alertas activas duplicadas para el mismo insumo (CP-15)
+        if AlertaInsumo.objects.filter(insumo_id=id_insumo, estado=EstadoAlerta.ACTIVA).exists():
+            messages.warning(request, "Ya existe una alerta activa para este insumo.")
+            return redirect("insumos")
+
+        alerta = AlertaInsumo.objects.create(
+            insumo_id=int(id_insumo),
+            trabajo_id=int(id_trabajo) if id_trabajo else None,
+            reportado_por=request.user,
+            estado=EstadoAlerta.ACTIVA,
+        )
+
+        registrar_auditoria(
+            usuario=request.user,
+            accion="ALERTA_INSUMO_CREADA",
+            entidad="alerta_insumo",
+            id_entidad=alerta.id_alerta,
+            valor_nuevo={"insumo_id": alerta.insumo_id, "estado": "ACTIVA"},
+        )
+
+        messages.success(request, "Alerta de insumo enviada a Administración.")
+        return redirect("insumos")
+
+    context = {
+        "active_nav": "UI-06",
+        "insumos": Insumo.objects.all().order_by("nombre"),
+        "trabajos_activos": Trabajo.objects.exclude(estado__in=["TERMINADO", "CANCELADO"]),
+        "alertas": AlertaInsumo.objects.select_related("insumo", "trabajo", "reportado_por", "resuelta_por").all(),
+    }
+    return render(request, "insumos.html", context)
+
+
+@login_required
+@require_POST
+def resolver_alerta_insumo(request, id_alerta):
+    if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "alerta_insumo", id_alerta, "Solo Coordinación/Admin puede resolver alertas")
+
+    alerta = get_object_or_404(AlertaInsumo, id_alerta=id_alerta)
+    alerta.estado = EstadoAlerta.RESUELTA
+    alerta.resuelta_por = request.user
+    alerta.resuelta_en = timezone.now()
+    alerta.save(update_fields=["estado", "resuelta_por", "resuelta_en"])
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="ALERTA_INSUMO_RESUELTA",
+        entidad="alerta_insumo",
+        id_entidad=alerta.id_alerta,
+        valor_anterior={"estado": "ACTIVA"},
+        valor_nuevo={"estado": "RESUELTA"},
+    )
+
+    messages.success(request, "Insumo marcado como repuesto; alerta cerrada.")
+    return redirect("insumos")
+
+
+# ==============================================================================
+# UI-07: TABLERO GLOBAL Y ADMINISTRACIÓN (RF-02, RF-08, RF-09, RF-11)
+# ==============================================================================
+@login_required
+def tablero_admin(request):
+    if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
+        return denegar_acceso(request, "tablero_admin", "0", "Acceso restringido a Coordinación/Administrador")
+
+    hoy = timezone.localdate()
     trabajos = Trabajo.objects.select_related("tipo", "etapa_actual", "etapa_actual__area").all()
-    return render(request, "trabajos.html", {"trabajos": trabajos})
+
+    kpis = {
+        "en_curso": trabajos.filter(estado=EstadoTrabajo.EN_PROCESO).count(),
+        "detenidas": trabajos.filter(estado=EstadoTrabajo.DETENIDO).count(),
+        "atrasadas": trabajos.exclude(estado__in=[EstadoTrabajo.TERMINADO, EstadoTrabajo.CANCELADO])
+        .filter(fecha_compromiso__lt=hoy)
+        .count(),
+        "terminadas": trabajos.filter(estado=EstadoTrabajo.TERMINADO).count(),
+    }
+
+    kanban = {
+        "diseno_pendiente": trabajos.filter(estado=EstadoTrabajo.DISENO_PENDIENTE),
+        "en_proceso": trabajos.filter(estado=EstadoTrabajo.EN_PROCESO),
+        "detenido": trabajos.filter(estado=EstadoTrabajo.DETENIDO),
+        "terminado": trabajos.filter(estado=EstadoTrabajo.TERMINADO),
+    }
+
+    context = {
+        "active_nav": "UI-07",
+        "kpis": kpis,
+        "kanban": kanban,
+        "roles": Rol.objects.all(),
+        "areas": Area.objects.all(),
+        "usuarios": Usuario.objects.select_related("rol", "area").all().order_by("id_usuario"),
+        "tipos_trabajo": TipoTrabajo.objects.prefetch_related("etapas", "etapas__area").all(),
+        "eventos_auditoria": EventoAuditoria.objects.select_related("usuario").all()[:100],
+    }
+    return render(request, "tablero_admin.html", context)
+
+
+@login_required
+@require_POST
+def crear_usuario_admin(request):
+    if request.user.rol.nombre != "Administrador":
+        return denegar_acceso(request, "usuario", "0", "Solo el rol Administrador puede crear usuarios")
+
+    nombre = request.POST.get("nombre", "").strip()
+    usuario = request.POST.get("usuario", "").strip().lower()
+    password = request.POST.get("password", "")
+    id_rol = request.POST.get("id_rol")
+    id_area = request.POST.get("id_area") or None
+
+    rol = get_object_or_404(Rol, id_rol=id_rol)
+    area = get_object_or_404(Area, id_area=id_area) if id_area else None
+
+    try:
+        validate_password(password)  # Exige mínimo 12 caracteres y rechaza claves débiles (SEG-03 / CP-16)
+        nuevo_user = Usuario.objects.create_user(
+            usuario=usuario,
+            nombre=nombre,
+            rol=rol,
+            password=password,
+            area=area,
+            is_staff=False,
+            is_superuser=False,
+        )
+        registrar_auditoria(
+            usuario=request.user,
+            accion="USUARIO_CREADO",
+            entidad="usuario",
+            id_entidad=nuevo_user.id_usuario,
+            valor_nuevo={"usuario": nuevo_user.usuario, "rol": rol.nombre},
+        )
+        messages.success(request, f"Usuario {nuevo_user.usuario} guardado correctamente.")
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    except Exception as exc:
+        messages.error(request, f"No se pudo crear el usuario: {exc}")
+
+    return redirect("tablero_admin")
+
+
+@login_required
+@require_POST
+def toggle_usuario_admin(request, id_usuario):
+    if request.user.rol.nombre != "Administrador":
+        return denegar_acceso(request, "usuario", id_usuario, "Solo el rol Administrador puede desactivar usuarios")
+
+    objetivo = get_object_or_404(Usuario, id_usuario=id_usuario)
+    if objetivo.id_usuario == request.user.id_usuario:
+        messages.error(request, "No puedes desactivar tu propia cuenta activa.")
+        return redirect("tablero_admin")
+
+    estado_anterior = objetivo.activo
+    objetivo.activo = not objetivo.activo
+    objetivo.save(update_fields=["activo"])
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="USUARIO_ESTADO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        valor_anterior={"activo": estado_anterior},
+        valor_nuevo={"activo": objetivo.activo},
+    )
+
+    messages.success(request, f"Usuario {objetivo.usuario} actualizado.")
+    return redirect("tablero_admin")
