@@ -120,7 +120,7 @@
             <th class="px-4 py-2.5">Rol</th>
             <th class="px-4 py-2.5">Área</th>
             <th class="px-4 py-2.5">Estado</th>
-            <th class="px-4 py-2.5 text-right">Acción</th>
+            <th class="px-4 py-2.5 text-right">Acciones</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-koto-gray/60">
@@ -130,15 +130,28 @@
               <td class="px-4 py-2.5">{{ u.usuario }}</td>
               <td class="px-4 py-2.5">{{ u.rol.nombre }}</td>
               <td class="px-4 py-2.5">{{ u.area.nombre|default:"—" }}</td>
-              <td class="px-4 py-2.5">
+              <td class="px-4 py-2.5 space-x-1">
                 {% if u.activo %}
                   <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">ACTIVO</span>
                 {% else %}
                   <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">INACTIVO</span>
                 {% endif %}
+
+                {% if u.bloqueado_hasta and u.bloqueado_hasta > ahora %}
+                  <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">BLOQUEADA ({{ u.intentos_fallidos }}/5)</span>
+                {% endif %}
               </td>
-              <td class="px-4 py-2.5 text-right">
-                <form method="POST" action="{% url 'toggle_usuario_admin' u.id_usuario %}">
+              <td class="px-4 py-2.5 text-right space-x-3 whitespace-nowrap">
+                {% if u.bloqueado_hasta and u.bloqueado_hasta > ahora or u.intentos_fallidos > 0 %}
+                  <form method="POST" action="{% url 'desbloquear_usuario_admin' u.id_usuario %}" class="inline">
+                    {% csrf_token %}
+                    <button type="submit" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold">
+                      Desbloquear
+                    </button>
+                  </form>
+                {% endif %}
+
+                <form method="POST" action="{% url 'toggle_usuario_admin' u.id_usuario %}" class="inline">
                   {% csrf_token %}
                   <button type="submit" class="text-koto-mid hover:text-koto-dark font-bold underline">
                     {% if u.activo %}Desactivar{% else %}Activar{% endif %}
@@ -150,7 +163,6 @@
         </tbody>
       </table>
     </div>
-  </div>
 
   <!-- TAB 3: FLUJOS -->
   <div id="tab-flujos" class="admin-tab-panel hidden bg-white border border-koto-gray rounded-2xl p-4 space-y-3">

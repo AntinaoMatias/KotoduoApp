@@ -34,4 +34,5 @@ urlpatterns = [
     path("admin-panel/tablero/", views.tablero_admin, name="tablero_admin"),
     path("admin-panel/usuarios/crear/", views.crear_usuario_admin, name="crear_usuario_admin"),
     path("admin-panel/usuarios/<int:id_usuario>/toggle/", views.toggle_usuario_admin, name="toggle_usuario_admin"),
+    path("admin-panel/usuarios/<int:id_usuario>/desbloquear/", views.desbloquear_usuario_admin, name="desbloquear_usuario_admin"),
 ]

@@ -4,12 +4,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      urgenciaInput.value = btn.dataset.urgencia;
+      const val = btn.dataset.urgencia;
+      urgenciaInput.value = val;
+
       buttons.forEach((b) => {
-        const active = b === btn;
-        b.className = active
-          ? 'urgencia-btn py-2 rounded-xl bg-rose-600 text-white'
-          : 'urgencia-btn py-2 rounded-xl border border-koto-gray text-koto-dark bg-white';
+        const isSelected = b === btn;
+        if (!isSelected) {
+          b.className = 'urgencia-btn py-2 rounded-xl border border-koto-gray text-koto-dark bg-white';
+        } else if (val === 'Agotado') {
+          b.className = 'urgencia-btn py-2 rounded-xl bg-rose-600 text-white';
+        } else {
+          b.className = 'urgencia-btn py-2 rounded-xl bg-amber-500 text-white';
+        }
       });
     });
   });

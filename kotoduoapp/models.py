@@ -560,6 +560,11 @@ class EstadoAlerta(models.TextChoices):
     RESUELTA = "RESUELTA", "Resuelta"
 
 
+class NivelUrgencia(models.TextChoices):
+    STOCK_BAJO = "STOCK_BAJO", "Stock bajo"
+    AGOTADO = "AGOTADO", "Agotado"
+
+
 class AlertaInsumo(models.Model):
     id_alerta = models.AutoField(primary_key=True)
     insumo = models.ForeignKey(
@@ -575,6 +580,11 @@ class AlertaInsumo(models.Model):
         null=True,
         blank=True,
         related_name="alertas_insumo",
+    )
+    urgencia = models.CharField(
+        max_length=15,
+        choices=NivelUrgencia.choices,
+        default=NivelUrgencia.AGOTADO,
     )
     reportado_por = models.ForeignKey(
         Usuario,

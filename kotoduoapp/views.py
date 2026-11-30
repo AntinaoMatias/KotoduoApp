@@ -35,6 +35,7 @@ from .models import (
     TrabajoInsumo,
     AlertaInsumo,
     EstadoAlerta,
+    NivelUrgencia,
     EventoAuditoria,
 )
 
@@ -810,28 +811,68 @@ def aprobacion_diseno(request, codigo):
 # ==============================================================================
 # UI-06: REPORTE RÁPIDO DE INSUMOS CRÍTICOS (RF-14 / CP-15)
 # ==============================================================================
+ROLES_CREAR_ALERTA = ("Operario", "Vendedor", "Encargada de producción", "Administrador")
+ROLES_RESOLVER_ALERTA = ("Encargada de producción", "Administrador")
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def insumos_view(request):
-    if request.user.rol.nombre not in ("Operario", "Encargada de producción", "Administrador"):
+    if request.user.rol.nombre not in ROLES_CREAR_ALERTA:
         return denegar_acceso(request, "alerta_insumo", "0", "Perfil sin permiso en UI-06")
 
     if request.method == "POST":
         id_insumo = request.POST.get("id_insumo")
         id_trabajo = request.POST.get("id_trabajo") or None
+        urgencia_raw = request.POST.get("urgencia", "Agotado").strip()
+
+        urgencia_val = (
+            NivelUrgencia.STOCK_BAJO
+            if urgencia_raw == "Stock bajo"
+            else NivelUrgencia.AGOTADO
+        )
 
         if not id_insumo:
             messages.error(request, "Debes seleccionar un insumo válido.")
             return redirect("insumos")
 
-        # Evitar alertas activas duplicadas para el mismo insumo (CP-15)
-        if AlertaInsumo.objects.filter(insumo_id=id_insumo, estado=EstadoAlerta.ACTIVA).exists():
-            messages.warning(request, "Ya existe una alerta activa para este insumo.")
+        alerta_activa = AlertaInsumo.objects.filter(
+            insumo_id=id_insumo, estado=EstadoAlerta.ACTIVA
+        ).first()
+
+        if alerta_activa:
+            # Permitir escalar de "Stock bajo" a "Agotado"
+            if (
+                alerta_activa.urgencia == NivelUrgencia.STOCK_BAJO
+                and urgencia_val == NivelUrgencia.AGOTADO
+            ):
+                alerta_activa.urgencia = NivelUrgencia.AGOTADO
+                alerta_activa.reportado_por = request.user
+                if id_trabajo:
+                    alerta_activa.trabajo_id = int(id_trabajo)
+                alerta_activa.save(update_fields=["urgencia", "reportado_por", "trabajo"])
+
+                registrar_auditoria(
+                    usuario=request.user,
+                    accion="ALERTA_INSUMO_ESCALADA",
+                    entidad="alerta_insumo",
+                    id_entidad=alerta_activa.id_alerta,
+                    valor_anterior={"urgencia": "STOCK_BAJO"},
+                    valor_nuevo={"urgencia": "AGOTADO", "reportado_por": request.user.usuario},
+                )
+                messages.warning(request, f"Alerta de '{alerta_activa.insumo.nombre}' actualizada a AGOTADO.")
+                return redirect("insumos")
+
+            messages.warning(
+                request,
+                f"Ya existe una alerta activa ({alerta_activa.get_urgencia_display()}) para este insumo.",
+            )
             return redirect("insumos")
 
         alerta = AlertaInsumo.objects.create(
             insumo_id=int(id_insumo),
             trabajo_id=int(id_trabajo) if id_trabajo else None,
+            urgencia=urgencia_val,
             reportado_por=request.user,
             estado=EstadoAlerta.ACTIVA,
         )
@@ -841,10 +882,14 @@ def insumos_view(request):
             accion="ALERTA_INSUMO_CREADA",
             entidad="alerta_insumo",
             id_entidad=alerta.id_alerta,
-            valor_nuevo={"insumo_id": alerta.insumo_id, "estado": "ACTIVA"},
+            valor_nuevo={
+                "insumo_id": alerta.insumo_id,
+                "urgencia": alerta.urgencia,
+                "estado": "ACTIVA",
+            },
         )
 
-        messages.success(request, "Alerta de insumo enviada a Administración.")
+        messages.success(request, f"Alerta ({alerta.get_urgencia_display()}) enviada a Administración.")
         return redirect("insumos")
 
     context = {
@@ -859,10 +904,19 @@ def insumos_view(request):
 @login_required
 @require_POST
 def resolver_alerta_insumo(request, id_alerta):
-    if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
-        return denegar_acceso(request, "alerta_insumo", id_alerta, "Solo Coordinación/Admin puede resolver alertas")
+    if request.user.rol.nombre not in ROLES_RESOLVER_ALERTA:
+        return denegar_acceso(
+            request,
+            "alerta_insumo",
+            id_alerta,
+            "Solo Encargada de producción o Administrador pueden marcar insumos como repuestos",
+        )
 
     alerta = get_object_or_404(AlertaInsumo, id_alerta=id_alerta)
+    if alerta.estado == EstadoAlerta.RESUELTA:
+        messages.info(request, "Esta alerta ya estaba marcada como resuelta.")
+        return redirect("insumos")
+
     alerta.estado = EstadoAlerta.RESUELTA
     alerta.resuelta_por = request.user
     alerta.resuelta_en = timezone.now()
@@ -874,12 +928,11 @@ def resolver_alerta_insumo(request, id_alerta):
         entidad="alerta_insumo",
         id_entidad=alerta.id_alerta,
         valor_anterior={"estado": "ACTIVA"},
-        valor_nuevo={"estado": "RESUELTA"},
+        valor_nuevo={"estado": "RESUELTA", "resuelta_por": request.user.usuario},
     )
 
-    messages.success(request, "Insumo marcado como repuesto; alerta cerrada.")
+    messages.success(request, f"Insumo '{alerta.insumo.nombre}' marcado como repuesto por {request.user.nombre}.")
     return redirect("insumos")
-
 
 # ==============================================================================
 # UI-07: TABLERO GLOBAL Y ADMINISTRACIÓN (RF-02, RF-08, RF-09, RF-11)
@@ -976,7 +1029,10 @@ def toggle_usuario_admin(request, id_usuario):
 
     estado_anterior = objetivo.activo
     objetivo.activo = not objetivo.activo
-    objetivo.save(update_fields=["activo"])
+    if objetivo.activo:
+        objetivo.intentos_fallidos = 0
+        objetivo.bloqueado_hasta = None
+    objetivo.save(update_fields=["activo", "intentos_fallidos", "bloqueado_hasta"])
 
     registrar_auditoria(
         usuario=request.user,
@@ -988,4 +1044,31 @@ def toggle_usuario_admin(request, id_usuario):
     )
 
     messages.success(request, f"Usuario {objetivo.usuario} actualizado.")
+    return redirect("tablero_admin")
+
+
+@login_required
+@require_POST
+def desbloquear_usuario_admin(request, id_usuario):
+    if request.user.rol.nombre != "Administrador":
+        return denegar_acceso(request, "usuario", id_usuario, "Solo el rol Administrador puede desbloquear usuarios")
+
+    objetivo = get_object_or_404(Usuario, id_usuario=id_usuario)
+    intentos_previos = objetivo.intentos_fallidos
+    bloqueo_previo = objetivo.bloqueado_hasta.isoformat() if objetivo.bloqueado_hasta else None
+
+    objetivo.intentos_fallidos = 0
+    objetivo.bloqueado_hasta = None
+    objetivo.save(update_fields=["intentos_fallidos", "bloqueado_hasta"])
+
+    registrar_auditoria(
+        usuario=request.user,
+        accion="USUARIO_DESBLOQUEADO",
+        entidad="usuario",
+        id_entidad=objetivo.id_usuario,
+        valor_anterior={"intentos_fallidos": intentos_previos, "bloqueado_hasta": bloqueo_previo},
+        valor_nuevo={"intentos_fallidos": 0, "bloqueado_hasta": None},
+    )
+
+    messages.success(request, f"Cuenta {objetivo.usuario} desbloqueada correctamente.")
     return redirect("tablero_admin")
