@@ -300,6 +300,12 @@ def ficha_trabajo(request, codigo):
     insumos_trabajo = TrabajoInsumo.objects.select_related("insumo").filter(trabajo=trabajo)
     archivos = Archivo.objects.filter(trabajo=trabajo).order_by("-subido_en")
     operarios = Usuario.objects.select_related("area", "rol").filter(activo=True)
+    ultima_revision = (
+        AprobacionDiseno.objects.select_related("aprobado_por", "archivo")
+        .filter(trabajo=trabajo)
+        .order_by("-pk")
+        .first()
+    )
 
     context = {
         "active_nav": "UI-02",
@@ -310,6 +316,7 @@ def ficha_trabajo(request, codigo):
         "insumos_trabajo": insumos_trabajo,
         "archivos": archivos,
         "operarios": operarios,
+        "ultima_revision": ultima_revision,
         "puede_operar": usuario_puede_operar_etapa(request.user, trabajo),
     }
     return render(request, "ficha_trabajo.html", context)
@@ -536,7 +543,7 @@ def reasignar_responsable(request, codigo):
 def descargar_archivo_firmado(request, id_archivo):
     archivo = get_object_or_404(Archivo, id_archivo=id_archivo)
     base_dir = Path(settings.PRIVATE_MEDIA_ROOT)
-    clave = (archivo.clave_objeto or "").lstrip("/")
+    clave = (getattr(archivo.clave_objeto, "name", "") or str(archivo.clave_objeto or "")).lstrip("/")
 
     candidatos = []
     if clave:
@@ -585,13 +592,14 @@ def servir_archivo_token(request, token):
     if data.get("user_id") != request.user.id_usuario:
         return HttpResponseForbidden("El enlace pertenece a otra sesión.")
 
-    archivo = get_object_or_404(Archivo, id_archivo=data["archivo_id"])
-    if not archivo.clave_objeto or not os.path.exists(archivo.clave_objeto.path):
+    clave = (getattr(archivo.clave_objeto, "name", "") or str(archivo.clave_objeto or "")).lstrip("/")
+    ruta_fisica = Path(settings.PRIVATE_MEDIA_ROOT) / clave
+    if not clave or not ruta_fisica.is_file():
         messages.error(request, "El archivo físico aún no ha sido cargado en el almacenamiento privado.")
         return redirect("ficha_trabajo", codigo=archivo.trabajo.codigo)
 
     return FileResponse(
-        open(archivo.clave_objeto.path, "rb"),
+        open(ruta_fisica, "rb"),
         as_attachment=False,
         filename=archivo.nombre_original,
     )
@@ -702,7 +710,21 @@ def nueva_orden(request):
                 inicio=timezone.now(),
             )
 
-            # Guardar metadatos + archivo privado (FileField)
+            # Guardar archivo físico en PRIVATE_MEDIA_ROOT
+            rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
+            abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
+            os.makedirs(abs_dir, exist_ok=True)
+
+            nombre_guardado = f"{uuid.uuid4().hex}{ext}"
+            rel_path = os.path.join(rel_dir, nombre_guardado)
+            abs_path = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_path)
+
+            archivo_subido.seek(0)
+            with open(abs_path, "wb+") as destino:
+                for chunk in archivo_subido.chunks():
+                    destino.write(chunk)
+
+            # Guardar metadatos + ruta privada en BD
             Archivo.objects.create(
                 trabajo=trabajo,
                 tipo=TipoArchivo.DISENO,
@@ -777,7 +799,7 @@ def aprobacion_diseno(request, codigo):
         accion_form = request.POST.get("accion_form", "validar_diseno")
 
         # ------------------------------------------------------------------
-        # 1) SUBIR / REEMPLAZAR ARCHIVO DE DISEÑO
+        # 1) SUBIR / REEMPLAZAR ARCHIVO DE DISEÑO (SIN DUPLICAR)
         # ------------------------------------------------------------------
         if accion_form == "subir_diseno":
             uploaded = request.FILES.get("archivo_arte")
@@ -789,12 +811,16 @@ def aprobacion_diseno(request, codigo):
                 messages.error(request, "El archivo supera el límite máximo permitido de 25 MB.")
                 return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
+            ext = os.path.splitext(uploaded.name)[1].lower()
+            if ext not in EXTENSIONES_PERMITIDAS or uploaded.size == 0 or not contenido_archivo_valido(uploaded, ext):
+                messages.error(request, "Formato o contenido no permitido (solo PDF, PNG, JPG, SVG, AI hasta 25 MB).")
+                return redirect("aprobacion_diseno", codigo=trabajo.codigo)
+
             hasher = hashlib.sha256()
             for chunk in uploaded.chunks():
                 hasher.update(chunk)
             sha256_hex = hasher.hexdigest()
 
-            ext = os.path.splitext(uploaded.name)[1].lower()
             rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
             abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
             os.makedirs(abs_dir, exist_ok=True)
@@ -803,38 +829,45 @@ def aprobacion_diseno(request, codigo):
             rel_path = os.path.join(rel_dir, stored_name)
             abs_path = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_path)
 
+            uploaded.seek(0)
             with open(abs_path, "wb+") as destino:
                 for chunk in uploaded.chunks():
                     destino.write(chunk)
 
-            # Detectar dinámicamente el nombre del campo de ruta en Archivo (ej. ruta_archivo / ruta)
-            campos_archivo = {f.name for f in Archivo._meta.fields}
-            campo_ruta = next(
-                (c for c in ("clave_objeto", "ruta_storage", "ruta_archivo", "ruta", "path") if c in campos_archivo),
-                None,
-            )
+            tipo_diseno = getattr(TipoArchivo, "DISENO", TipoArchivo.values[0])
 
-            datos_archivo = {
-                "trabajo": trabajo,
-                "tipo": getattr(TipoArchivo, "DISENO", TipoArchivo.values[0]),
-                "nombre_original": uploaded.name[:150],
-                "hash_sha256": sha256_hex,
-                "tamano_bytes": uploaded.size,
-                "subido_por": request.user,
-            }
-            if campo_ruta:
-                datos_archivo[campo_ruta] = rel_path
+            with transaction.atomic():
+                # Eliminar archivos físicos y registros previos de diseño de esta orden
+                archivos_previos = Archivo.objects.filter(trabajo=trabajo, tipo=tipo_diseno)
+                for prev in archivos_previos:
+                    clave_prev = (getattr(prev.clave_objeto, "name", "") or str(prev.clave_objeto or "")).lstrip("/")
+                    if clave_prev:
+                        ruta_prev = Path(settings.PRIVATE_MEDIA_ROOT) / clave_prev
+                        if ruta_prev.is_file():
+                            ruta_prev.unlink(missing_ok=True)
+                    AprobacionDiseno.objects.filter(archivo=prev).delete()
+                archivos_previos.delete()
 
-            nuevo_archivo = Archivo.objects.create(**datos_archivo)
-            registrar_auditoria(
-                usuario=request.user,
-                accion="ARCHIVO_DISENO_SUBIDO",
-                entidad="archivo",
-                id_entidad=nuevo_archivo.id_archivo,
-                valor_nuevo={"trabajo": trabajo.codigo, "archivo": nuevo_archivo.nombre_original},
-            )
+                nuevo_archivo = Archivo.objects.create(
+                    trabajo=trabajo,
+                    tipo=tipo_diseno,
+                    nombre_original=uploaded.name[:150],
+                    clave_objeto=rel_path,
+                    mime=uploaded.content_type or "application/octet-stream",
+                    tamano_bytes=uploaded.size,
+                    hash_sha256=sha256_hex,
+                    subido_por=request.user,
+                )
 
-            messages.success(request, f"Diseño '{nuevo_archivo.nombre_original}' cargado correctamente.")
+                registrar_auditoria(
+                    usuario=request.user,
+                    accion="ARCHIVO_DISENO_REEMPLAZADO",
+                    entidad="archivo",
+                    id_entidad=nuevo_archivo.id_archivo,
+                    valor_nuevo={"trabajo": trabajo.codigo, "archivo": nuevo_archivo.nombre_original},
+                )
+
+            messages.success(request, f"Diseño actualizado con '{nuevo_archivo.nombre_original}'.")
             return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
         # ------------------------------------------------------------------
@@ -854,14 +887,15 @@ def aprobacion_diseno(request, codigo):
             messages.error(request, "Debes ingresar una observación obligatoria al rechazar el diseño.")
             return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
-        AprobacionDiseno.objects.create(
-            trabajo=trabajo,
+        AprobacionDiseno.objects.update_or_create(
             archivo=archivo,
-            resultado=resultado,
-            observacion=observacion or None,
-            aprobado_por=request.user,
+            defaults={
+                "trabajo": trabajo,
+                "resultado": resultado,
+                "observacion": observacion or None,
+                "aprobado_por": request.user,
+            },
         )
-
         estado_anterior = trabajo.estado
         if resultado == ResultadoRevision.APROBADO:
             primera_etapa = (
@@ -916,11 +950,18 @@ def aprobacion_diseno(request, codigo):
         .order_by("-subido_en")
         .first()
     )
+    ultima_revision = (
+        AprobacionDiseno.objects.select_related("aprobado_por", "archivo")
+        .filter(trabajo=trabajo)
+        .order_by("-pk")
+        .first()
+    )
 
     context = {
         "active_nav": "UI-03",
         "trabajo": trabajo,
         "archivo_diseno": archivo_diseno,
+        "ultima_revision": ultima_revision,
     }
     return render(request, "aprobacion_diseno.html", context)
 

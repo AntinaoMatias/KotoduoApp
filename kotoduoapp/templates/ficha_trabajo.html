@@ -139,10 +139,20 @@
       <p class="text-xs text-slate-500">No hay archivos adjuntos en esta orden.</p>
       {% endfor %}
 
+      {% if trabajo.estado == 'DISENO_PENDIENTE' and ultima_revision and ultima_revision.resultado == 'RECHAZADO' %}
+      <div class="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 space-y-1">
+        <div class="font-extrabold text-rose-800">Diseño rechazado · Requiere nueva carga</div>
+        <p class="leading-snug"><strong>Motivo:</strong> {{ ultima_revision.observacion }}</p>
+        <p class="text-[11px] text-rose-700">
+          Rechazado por {{ ultima_revision.aprobado_por.nombre }}{% if ultima_revision.fecha %} · {{ ultima_revision.fecha|date:"Y-m-d H:i" }}{% endif %}
+        </p>
+      </div>
+      {% endif %}
+
       {% if trabajo.estado == 'DISENO_PENDIENTE' and request.user.rol.nombre in 'Encargada de producción,Administrador,Vendedor' %}
       <a href="{% url 'aprobacion_diseno' trabajo.codigo %}"
         class="block text-center w-full btn-koto-primary px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm">
-        Aprobar / Rechazar Diseño
+        {% if ultima_revision and ultima_revision.resultado == 'RECHAZADO' %}Subir nuevo diseño / Validar{% else %}Aprobar / Rechazar Diseño{% endif %}
       </a>
       {% endif %}
 

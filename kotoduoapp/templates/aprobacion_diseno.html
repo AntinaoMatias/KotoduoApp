@@ -19,6 +19,28 @@
   <!-- Visor + Carga de archivo gráfico -->
   <div class="lg:col-span-3 bg-white border border-koto-gray rounded-2xl p-4 space-y-4">
     <h2 class="text-xs font-bold text-koto-dark">Archivo gráfico adjunto a validar</h2>
+    {% if ultima_revision and ultima_revision.resultado == 'APROBADO' and archivo_diseno and ultima_revision.archivo_id == archivo_diseno.id_archivo %}
+      <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 space-y-1">
+        <div class="font-extrabold text-emerald-800">
+          Diseño aprobado — La orden puede continuar a la siguiente etapa
+        </div>
+        <p class="text-[11px] text-emerald-700">
+          Aprobado por {{ ultima_revision.aprobado_por.nombre }}{% if ultima_revision.fecha %} el {{ ultima_revision.fecha|date:"Y-m-d H:i" }}{% endif %}
+        </p>
+      </div>
+    {% endif %}
+
+    {% if ultima_revision and ultima_revision.resultado == 'RECHAZADO' and archivo_diseno and ultima_revision.archivo_id == archivo_diseno.id_archivo %}
+      <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 space-y-1">
+        <div class="font-extrabold text-rose-800">
+          Diseño rechazado — Debe volver a cargarse un archivo corregido
+        </div>
+        <p><strong>Motivo del rechazo:</strong> {{ ultima_revision.observacion }}</p>
+        <p class="text-[11px] text-rose-700">
+          Rechazado por {{ ultima_revision.aprobado_por.nombre }}{% if ultima_revision.fecha %} el {{ ultima_revision.fecha|date:"Y-m-d H:i" }}{% endif %}
+        </p>
+      </div>
+    {% endif %}
 
     {% if archivo_diseno %}
       <div class="h-56 rounded-xl bg-gradient-to-br from-[#165184] via-[#04629B] to-[#4EB1D6] flex flex-col items-center justify-center text-white p-4 text-center">
