@@ -1,4 +1,4 @@
-# KotoduoApp — Sistema de Gestión y Trazabilidad de Producción
+# KotoduoApp
 
 Aplicación web desarrollada para Kotoduo (empresa de diseño gráfico y textil) con el objetivo de centralizar el flujo operativo de las órdenes de trabajo (`OT-AAAA-NNNN`), brindar visibilidad en tiempo real del avance por área y garantizar la trazabilidad mediante auditoría inmutable y validación formal de diseños antes de ingresar a taller.
 
