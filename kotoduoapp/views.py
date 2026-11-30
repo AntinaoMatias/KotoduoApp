@@ -963,6 +963,7 @@ def tablero_admin(request):
 
     context = {
         "active_nav": "UI-07",
+        "ahora": timezone.now(),
         "kpis": kpis,
         "kanban": kanban,
         "roles": Rol.objects.all(),

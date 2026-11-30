@@ -87,7 +87,7 @@
 
 <!-- Módulos exclusivos del rol Administrador (RF-02, RF-08, RF-09) -->
 {% if request.user.rol.nombre == 'Administrador' %}
-  <!-- TAB 2: USUARIOS -->
+<!-- TAB 2: USUARIOS -->
   <div id="tab-usuarios" class="admin-tab-panel hidden space-y-4">
     <div class="bg-white border border-koto-gray rounded-2xl p-4">
       <h2 class="text-xs font-bold text-koto-dark mb-3">Crear cuenta de usuario (Contraseña mín. 12 caracteres)</h2>
@@ -163,6 +163,7 @@
         </tbody>
       </table>
     </div>
+  </div>
 
   <!-- TAB 3: FLUJOS -->
   <div id="tab-flujos" class="admin-tab-panel hidden bg-white border border-koto-gray rounded-2xl p-4 space-y-3">
@@ -191,16 +192,21 @@
           <th class="px-4 py-2.5">Acción</th>
           <th class="px-4 py-2.5">Entidad</th>
           <th class="px-4 py-2.5">ID</th>
+          <th class="px-4 py-2.5">Detalle</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-koto-gray/60">
         {% for ev in eventos_auditoria %}
           <tr>
             <td class="px-4 py-2.5 whitespace-nowrap text-slate-600">{{ ev.fecha|date:"Y-m-d H:i:s" }}</td>
-            <td class="px-4 py-2.5 font-bold">{{ ev.usuario.usuario }}</td>
+            <td class="px-4 py-2.5 font-bold">{{ ev.usuario.usuario|default:"Sistema / Anónimo" }}</td>
             <td class="px-4 py-2.5 font-semibold text-koto-mid">{{ ev.accion }}</td>
             <td class="px-4 py-2.5">{{ ev.entidad }}</td>
             <td class="px-4 py-2.5">{{ ev.id_entidad }}</td>
+            <td class="px-4 py-2.5 text-[11px] font-mono text-slate-700">
+              {% if ev.valor_anterior %}<span class="text-rose-700">Antes: {{ ev.valor_anterior }}</span><br>{% endif %}
+              {% if ev.valor_nuevo %}<span class="text-emerald-800">Nuevo: {{ ev.valor_nuevo }}</span>{% endif %}
+            </td>
           </tr>
         {% endfor %}
       </tbody>
