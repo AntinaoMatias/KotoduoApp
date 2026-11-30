@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Kotoduo · Tablero Global y Administración (UI-07){% endblock %}
+{% block mobile_header_title %}Tablero Global (UI-07){% endblock %}
+
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+  <div>
+    <h1 class="text-lg sm:text-xl font-extrabold text-koto-dark">Tablero Global y Administración (UI-07)</h1>
+    <p class="text-xs text-koto-mid">KPIs operativos, Kanban y gestión exclusiva de Usuarios, Flujos y Auditoría inmutable</p>
+  </div>
+
+  <!-- Pestañas -->
+  <div class="inline-flex flex-wrap rounded-xl border border-koto-gray bg-white p-1 text-xs font-bold gap-1" role="tablist">
+    <button type="button" data-tab="kanban" class="admin-tab-btn px-3 py-1.5 rounded-lg bg-koto-mid text-white">Tablero Kanban</button>
+    {% if request.user.rol.nombre == 'Administrador' %}
+      <button type="button" data-tab="usuarios" class="admin-tab-btn px-3 py-1.5 rounded-lg text-koto-dark">Usuarios</button>
+      <button type="button" data-tab="flujos" class="admin-tab-btn px-3 py-1.5 rounded-lg text-koto-dark">Flujos</button>
+      <button type="button" data-tab="auditoria" class="admin-tab-btn px-3 py-1.5 rounded-lg text-koto-dark">Auditoría</button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- KPIs Consolidados (RF-11) -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+  <div class="bg-white border border-koto-gray rounded-2xl p-4 shadow-sm">
+    <div class="text-xs font-semibold text-koto-mid">En curso</div>
+    <div class="text-2xl font-extrabold text-koto-dark mt-1">{{ kpis.en_curso }}</div>
+  </div>
+  <div class="bg-white border border-koto-gray rounded-2xl p-4 shadow-sm">
+    <div class="text-xs font-semibold text-rose-700">Detenidas</div>
+    <div class="text-2xl font-extrabold text-rose-700 mt-1">{{ kpis.detenidas }}</div>
+  </div>
+  <div class="bg-white border border-koto-gray rounded-2xl p-4 shadow-sm">
+    <div class="text-xs font-semibold text-amber-700">Atrasadas</div>
+    <div class="text-2xl font-extrabold text-amber-700 mt-1">{{ kpis.atrasadas }}</div>
+  </div>
+  <div class="bg-white border border-koto-gray rounded-2xl p-4 shadow-sm">
+    <div class="text-xs font-semibold text-emerald-700">Terminadas</div>
+    <div class="text-2xl font-extrabold text-emerald-700 mt-1">{{ kpis.terminadas }}</div>
+  </div>
+</div>
+
+<!-- TAB 1: KANBAN -->
+<div id="tab-kanban" class="admin-tab-panel grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+  <div class="bg-white border border-koto-gray rounded-2xl p-3.5 space-y-2">
+    <div class="text-xs font-bold text-amber-800">Diseño Pendiente</div>
+    {% for t in kanban.diseno_pendiente %}
+      <a href="{% url 'ficha_trabajo' t.codigo %}" class="block p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+        <div class="font-bold text-koto-dark">{{ t.codigo }}</div>
+        <div class="text-[11px] text-slate-600">{{ t.tipo.nombre }} · {{ t.cantidad }} uds</div>
+      </a>
+    {% endfor %}
+  </div>
+
+  <div class="bg-white border border-koto-gray rounded-2xl p-3.5 space-y-2">
+    <div class="text-xs font-bold text-koto-mid">En Proceso</div>
+    {% for t in kanban.en_proceso %}
+      <a href="{% url 'ficha_trabajo' t.codigo %}" class="block p-2.5 rounded-xl bg-sky-50 border border-koto-cyan text-xs">
+        <div class="font-bold text-koto-dark">{{ t.codigo }}</div>
+        <div class="text-[11px] text-slate-600">{{ t.etapa_actual.nombre }} ({{ t.etapa_actual.area.nombre }})</div>
+      </a>
+    {% endfor %}
+  </div>
+
+  <div class="bg-white border border-koto-gray rounded-2xl p-3.5 space-y-2">
+    <div class="text-xs font-bold text-rose-800">Detenido</div>
+    {% for t in kanban.detenido %}
+      <a href="{% url 'ficha_trabajo' t.codigo %}" class="block p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
+        <div class="font-bold text-koto-dark">{{ t.codigo }}</div>
+        <div class="text-[11px] text-rose-800">{{ t.tipo.nombre }}</div>
+      </a>
+    {% endfor %}
+  </div>
+
+  <div class="bg-white border border-koto-gray rounded-2xl p-3.5 space-y-2">
+    <div class="text-xs font-bold text-emerald-800">Terminado</div>
+    {% for t in kanban.terminado %}
+      <a href="{% url 'ficha_trabajo' t.codigo %}" class="block p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+        <div class="font-bold text-koto-dark">{{ t.codigo }}</div>
+        <div class="text-[11px] text-slate-600">{{ t.tipo.nombre }} · Finalizada</div>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Módulos exclusivos del rol Administrador (RF-02, RF-08, RF-09) -->
+{% if request.user.rol.nombre == 'Administrador' %}
+  <!-- TAB 2: USUARIOS -->
+  <div id="tab-usuarios" class="admin-tab-panel hidden space-y-4">
+    <div class="bg-white border border-koto-gray rounded-2xl p-4">
+      <h2 class="text-xs font-bold text-koto-dark mb-3">Crear cuenta de usuario (Contraseña mín. 12 caracteres)</h2>
+      <form method="POST" action="{% url 'crear_usuario_admin' %}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+        {% csrf_token %}
+        <input name="nombre" type="text" required placeholder="Nombre completo" class="koto-input px-3 py-2 rounded-xl" />
+        <input name="usuario" type="text" required placeholder="usuario.kotoduo" class="koto-input px-3 py-2 rounded-xl" />
+        <input name="password" type="password" minlength="12" required placeholder="Clave (mín. 12 chars)" class="koto-input px-3 py-2 rounded-xl" />
+        <select name="id_rol" required class="koto-input px-3 py-2 rounded-xl font-semibold">
+          {% for r in roles %}
+            <option value="{{ r.id_rol }}">{{ r.nombre }}</option>
+          {% endfor %}
+        </select>
+        <select name="id_area" class="koto-input px-3 py-2 rounded-xl">
+          <option value="">Sin área (Admin/Coord.)</option>
+          {% for a in areas %}
+            <option value="{{ a.id_area }}">{{ a.nombre }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn-koto-primary px-4 py-2 rounded-xl font-bold">Crear usuario</button>
+      </form>
+    </div>
+
+    <div class="bg-white border border-koto-gray rounded-2xl overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="bg-koto-dark text-white">
+          <tr>
+            <th class="px-4 py-2.5">Nombre</th>
+            <th class="px-4 py-2.5">Usuario</th>
+            <th class="px-4 py-2.5">Rol</th>
+            <th class="px-4 py-2.5">Área</th>
+            <th class="px-4 py-2.5">Estado</th>
+            <th class="px-4 py-2.5 text-right">Acción</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-koto-gray/60">
+          {% for u in usuarios %}
+            <tr>
+              <td class="px-4 py-2.5 font-bold">{{ u.nombre }}</td>
+              <td class="px-4 py-2.5">{{ u.usuario }}</td>
+              <td class="px-4 py-2.5">{{ u.rol.nombre }}</td>
+              <td class="px-4 py-2.5">{{ u.area.nombre|default:"—" }}</td>
+              <td class="px-4 py-2.5">
+                {% if u.activo %}
+                  <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">ACTIVO</span>
+                {% else %}
+                  <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">INACTIVO</span>
+                {% endif %}
+              </td>
+              <td class="px-4 py-2.5 text-right">
+                <form method="POST" action="{% url 'toggle_usuario_admin' u.id_usuario %}">
+                  {% csrf_token %}
+                  <button type="submit" class="text-koto-mid hover:text-koto-dark font-bold underline">
+                    {% if u.activo %}Desactivar{% else %}Activar{% endif %}
+                  </button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 3: FLUJOS -->
+  <div id="tab-flujos" class="admin-tab-panel hidden bg-white border border-koto-gray rounded-2xl p-4 space-y-3">
+    <h2 class="text-xs font-bold text-koto-dark">Configuración de flujos por tipo de trabajo (RF-02)</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      {% for tp in tipos_trabajo %}
+        <div class="p-3.5 rounded-xl border border-koto-gray bg-slate-50">
+          <div class="font-extrabold text-koto-dark mb-2">{{ tp.nombre }}</div>
+          <ol class="list-decimal list-inside space-y-1 text-slate-700">
+            {% for et in tp.etapas.all %}
+              <li>{{ et.nombre }} <span class="text-koto-mid">({{ et.area.nombre }})</span></li>
+            {% endfor %}
+          </ol>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- TAB 4: AUDITORÍA INMUTABLE -->
+  <div id="tab-auditoria" class="admin-tab-panel hidden bg-white border border-koto-gray rounded-2xl overflow-x-auto">
+    <table class="w-full text-left text-xs">
+      <thead class="bg-koto-dark text-white">
+        <tr>
+          <th class="px-4 py-2.5 whitespace-nowrap">Fecha y hora</th>
+          <th class="px-4 py-2.5">Usuario</th>
+          <th class="px-4 py-2.5">Acción</th>
+          <th class="px-4 py-2.5">Entidad</th>
+          <th class="px-4 py-2.5">ID</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-koto-gray/60">
+        {% for ev in eventos_auditoria %}
+          <tr>
+            <td class="px-4 py-2.5 whitespace-nowrap text-slate-600">{{ ev.fecha|date:"Y-m-d H:i:s" }}</td>
+            <td class="px-4 py-2.5 font-bold">{{ ev.usuario.usuario }}</td>
+            <td class="px-4 py-2.5 font-semibold text-koto-mid">{{ ev.accion }}</td>
+            <td class="px-4 py-2.5">{{ ev.entidad }}</td>
+            <td class="px-4 py-2.5">{{ ev.id_entidad }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/tablero_admin.js' %}" defer></script>
+{% endblock %}

@@ -1,0 +1,66 @@
+:root {
+  --koto-cyan: #4EB1D6;
+  --koto-mid: #04629B;
+  --koto-dark: #165184;
+  --koto-gray: #D1D3D4;
+  --koto-white: #FFFFFF;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: #F4F7FA;
+  color: var(--koto-dark);
+  margin: 0;
+}
+
+.bg-koto-dark { background-color: var(--koto-dark); }
+.bg-koto-mid { background-color: var(--koto-mid); }
+.bg-koto-cyan { background-color: var(--koto-cyan); }
+.text-koto-dark { color: var(--koto-dark); }
+.text-koto-mid { color: var(--koto-mid); }
+.text-koto-cyan { color: var(--koto-cyan); }
+.border-koto-gray { border-color: var(--koto-gray); }
+.border-koto-cyan { border-color: var(--koto-cyan); }
+
+.btn-koto-primary {
+  background-color: var(--koto-mid);
+  color: var(--koto-white);
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn-koto-primary:hover:not(:disabled) {
+  background-color: var(--koto-dark);
+}
+
+.btn-koto-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.nav-link-active {
+  background-color: var(--koto-mid);
+  color: var(--koto-white);
+  border-left: 4px solid var(--koto-cyan);
+}
+
+.koto-input {
+  border: 1px solid var(--koto-gray);
+  color: var(--koto-dark);
+  background-color: var(--koto-white);
+}
+
+.koto-input:focus {
+  outline: none;
+  border-color: var(--koto-mid);
+  box-shadow: 0 0 0 3px rgba(78, 177, 214, 0.3);
+}
+
+/* Badges de estado */
+.badge-en-proceso { background-color: #E0F2FE; color: var(--koto-mid); }
+.badge-diseno-pendiente { background-color: #FEF3C7; color: #92400E; }
+.badge-detenido { background-color: #FFE4E6; color: #9F1239; }
+.badge-terminado { background-color: #D1FAE5; color: #065F46; }
+.badge-cancelado { background-color: #F1F5F9; color: #475569; }

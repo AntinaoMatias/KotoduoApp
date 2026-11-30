@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Kotoduo · Aprobación de Diseño {{ trabajo.codigo }} (UI-05){% endblock %}
+{% block mobile_header_title %}Aprobación UI-05{% endblock %}
+
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+  <div>
+    <h1 class="text-lg sm:text-xl font-extrabold text-koto-dark">Aprobación Formal de Diseño · {{ trabajo.codigo }}</h1>
+    <p class="text-xs text-koto-mid">Validación antes de liberar la orden a taller (RF-12)</p>
+  </div>
+  <span class="px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap badge-{{ trabajo.estado|lower|cut:'_' }}">
+    {{ trabajo.get_estado_display|upper }}
+  </span>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+  <!-- Visor de archivo gráfico -->
+  <div class="lg:col-span-3 bg-white border border-koto-gray rounded-2xl p-4">
+    <h2 class="text-xs font-bold text-koto-dark mb-2.5">Archivo gráfico adjunto a validar</h2>
+    {% if archivo_diseno %}
+      <div class="h-64 rounded-xl bg-gradient-to-br from-[#165184] via-[#04629B] to-[#4EB1D6] flex flex-col items-center justify-center text-white p-4 text-center">
+        <div class="text-sm font-extrabold break-all">{{ archivo_diseno.nombre_original }}</div>
+        <div class="text-xs opacity-90 mt-1">SHA-256: {{ archivo_diseno.hash_sha256|truncatechars:20 }}</div>
+        <a href="{% url 'descargar_archivo_firmado' archivo_diseno.id_archivo %}" target="_blank" class="mt-4 px-4 py-2 rounded-xl bg-white text-koto-dark text-xs font-bold shadow">
+          Descargar / Visualizar arte (URL firmada 5 min)
+        </a>
+      </div>
+    {% else %}
+      <div class="p-6 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-semibold">
+        No existe archivo gráfico adjunto para validar en esta orden.
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Formulario de aprobación / rechazo -->
+  <div class="lg:col-span-2 bg-white border border-koto-gray rounded-2xl p-4 flex flex-col justify-between">
+    <div class="space-y-3">
+      <div class="text-xs border-b border-koto-gray/60 pb-3">
+        <div class="font-bold text-koto-dark">Resumen de orden</div>
+        <div class="text-koto-mid font-semibold mt-1">{{ trabajo.tipo.nombre }} · {{ trabajo.cantidad }} uds</div>
+        <div class="text-slate-600 mt-0.5">Ref: {{ trabajo.ref_venta|default:"—" }} · Medidas: {{ trabajo.medidas|default:"—" }}</div>
+      </div>
+
+      {% if archivo_diseno %}
+        <form id="aprobacionForm" method="POST" action="{% url 'aprobacion_diseno' trabajo.codigo %}" class="space-y-3">
+          {% csrf_token %}
+          <input type="hidden" name="id_archivo" value="{{ archivo_diseno.id_archivo }}" />
+          <input type="hidden" name="resultado" id="resultadoInput" value="" />
+
+          <div>
+            <label for="observacion" class="block text-xs font-bold text-koto-dark mb-1">
+              Observaciones (obligatorias al rechazar)
+            </label>
+            <textarea id="observacion" name="observacion" rows="4" maxlength="200" placeholder="Ingresa comentarios de validación o cambios solicitados..." class="koto-input w-full p-2.5 text-xs rounded-xl"></textarea>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-2">
+            <button type="button" id="btnAprobar" class="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">
+              Aprobar
+            </button>
+            <button type="button" id="btnRechazar" class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition">
+              Rechazar
+            </button>
+          </div>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/aprobacion_diseno.js' %}" defer></script>
+{% endblock %}
