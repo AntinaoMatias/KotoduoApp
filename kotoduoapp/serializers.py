@@ -1,23 +1,3 @@
-"""
-Serializers de la API REST de Kotoduo (Django REST Framework).
-
-Organización por pantalla del Informe 2:
-  UI-02 Lista de trabajos ........ TrabajoListaSerializer
-  UI-03 Ficha del trabajo ........ TrabajoDetalleSerializer (+ registros, archivos, insumos, aprobaciones)
-  UI-04 Crear / editar orden ..... TrabajoCrearSerializer / TrabajoEditarSerializer / ArchivoSubidaSerializer
-  UI-05 Aprobación de diseño ..... AprobacionCrearSerializer
-  UI-06 Alertas de insumos ....... AlertaInsumoSerializer / AlertaResolverSerializer
-  UI-07 Administración ........... UsuarioAdminSerializer, TipoTrabajoSerializer, EtapaFlujoSerializer,
-                                   InsumoSerializer, EventoAuditoriaSerializer
-Acciones sobre la orden (UI-03) .. VersionSerializer, DetenerSerializer, ReasignarSerializer
-
-Reglas de seguridad que se aplican aquí:
-  - Campos desconocidos (precio, teléfono, etc.) se rechazan con 400 (RNF-04 / CP-09).
-  - Texto con < o > se rechaza para evitar HTML/JS en descripciones (CP-11).
-  - Archivos: máx. 25 MB, tipo verificado por su contenido real y SHA-256 (SEG-07 / CP-12).
-  - La ruta física del archivo (clave_objeto) nunca se expone en la API (SEG-08).
-  - Ediciones y aprobaciones exigen "version" (concurrencia optimista, 409 - SEG-13 / CP-18).
-"""
 import hashlib
 import os
 import re
@@ -51,23 +31,18 @@ from .models import (
     Usuario,
 )
 
-TAMANO_MAXIMO = 26_214_400  # 25 MB (SEG-07)
+TAMANO_MAXIMO = 26_214_400
 ESTADOS_CERRADOS = {EstadoTrabajo.TERMINADO, EstadoTrabajo.CANCELADO}
 PATRON_HTML = re.compile(r"[<>]")
 
 
-# ==============================================================================
-# UTILIDADES
-# ==============================================================================
 class Conflicto(APIException):
-    """HTTP 409: la orden cambió mientras el usuario la tenía abierta, o hay un duplicado."""
     status_code = status.HTTP_409_CONFLICT
     default_detail = "La orden fue modificada por otro usuario. Recarga la página e inténtalo de nuevo."
     default_code = "conflicto"
 
 
 def registrar_auditoria(usuario, accion, entidad, id_entidad, valor_anterior=None, valor_nuevo=None):
-    """Inserta un evento inmutable en evento_auditoria (RNF-05 / SEG-12)."""
     EventoAuditoria.objects.create(
         usuario=usuario,
         accion=accion,
@@ -93,15 +68,10 @@ def esta_atrasado(trabajo):
 
 
 def registro_abierto(trabajo):
-    """Registro de la etapa en curso. Aprovecha prefetch_related('registros_etapa') si existe."""
     return next((r for r in trabajo.registros_etapa.all() if r.termino is None), None)
 
 
 class EstrictoMixin:
-    """
-    Rechaza cualquier campo que no esté declarado como editable en el serializer.
-    Así nadie puede colar 'precio', 'telefono_cliente', 'estado' o 'version' por la API (CP-09).
-    """
 
     def to_internal_value(self, data):
         if hasattr(data, "keys"):
@@ -112,9 +82,6 @@ class EstrictoMixin:
         return super().to_internal_value(data)
 
 
-# ==============================================================================
-# CATÁLOGOS: rol, área, insumo
-# ==============================================================================
 class RolSerializer(serializers.ModelSerializer):
     class Meta:
         model = Rol
@@ -147,18 +114,13 @@ class InsumoSerializer(EstrictoMixin, serializers.ModelSerializer):
         return sin_html(valor)
 
 
-# ==============================================================================
-# USUARIOS (UI-07 · CP-16)
-# ==============================================================================
 class UsuarioResumenSerializer(serializers.ModelSerializer):
-    """Versión corta para mostrar responsables, autores, etc."""
     class Meta:
         model = Usuario
         fields = ["id_usuario", "nombre", "usuario"]
 
 
 class UsuarioSesionSerializer(serializers.ModelSerializer):
-    """Datos del usuario conectado (para el menú y los permisos de la interfaz)."""
     rol = serializers.CharField(source="rol.nombre", read_only=True)
     area = serializers.CharField(source="area.nombre", read_only=True, default=None)
 
@@ -168,14 +130,12 @@ class UsuarioSesionSerializer(serializers.ModelSerializer):
 
 
 class UsuarioAdminSerializer(EstrictoMixin, serializers.ModelSerializer):
-    """Crear y editar usuarios desde UI-07. La contraseña nunca se devuelve."""
     rol_nombre = serializers.CharField(source="rol.nombre", read_only=True)
     area_nombre = serializers.CharField(source="area.nombre", read_only=True, default=None)
     contrasena = serializers.CharField(
         write_only=True, required=False, allow_blank=False, trim_whitespace=False,
         style={"input_type": "password"},
     )
-    # Se declara aparte para pasarlo a minúsculas ANTES de validar el formato
     usuario = serializers.CharField(max_length=30)
     bloqueado = serializers.SerializerMethodField()
 
@@ -211,13 +171,12 @@ class UsuarioAdminSerializer(EstrictoMixin, serializers.ModelSerializer):
         if rol and rol.nombre == "Operario" and area is None:
             raise serializers.ValidationError({"area": "El área es obligatoria para el rol Operario."})
         if rol and rol.nombre != "Operario" and "area" not in datos:
-            datos["area"] = None  # solo los operarios quedan amarrados a un área
+            datos["area"] = None
 
         if self.instance is None and not datos.get("contrasena"):
             raise serializers.ValidationError({"contrasena": "La contraseña es obligatoria."})
 
         if datos.get("contrasena"):
-            # Mín. 12 caracteres, no común, no solo números, no parecida al usuario (settings.py)
             candidato = self.instance or Usuario(
                 usuario=datos.get("usuario", ""), nombre=datos.get("nombre", "")
             )
@@ -244,14 +203,12 @@ class UsuarioAdminSerializer(EstrictoMixin, serializers.ModelSerializer):
         for campo, valor in datos.items():
             setattr(instancia, campo, valor)
         if contrasena:
-            # Al cambiar el hash, Django invalida las sesiones abiertas de ese usuario
             instancia.set_password(contrasena)
         if datos.get("activo") is True:
             instancia.intentos_fallidos = 0
             instancia.bloqueado_hasta = None
         instancia.full_clean()
         instancia.save()
-        # Un usuario con activo=False ya no pasa la autenticación: sus sesiones dejan de servir
         despues = {"rol": instancia.rol.nombre, "activo": instancia.activo,
                    "area": instancia.area.nombre if instancia.area else None}
         if contrasena:
@@ -261,16 +218,13 @@ class UsuarioAdminSerializer(EstrictoMixin, serializers.ModelSerializer):
         return instancia
 
 
-# ==============================================================================
-# FLUJOS: tipo de trabajo y etapas (UI-07 · CP-24)
-# ==============================================================================
 class EtapaFlujoSerializer(EstrictoMixin, serializers.ModelSerializer):
     area_nombre = serializers.CharField(source="area.nombre", read_only=True)
 
     class Meta:
         model = EtapaFlujo
         fields = ["id_etapa", "tipo", "orden", "nombre", "area", "area_nombre", "requiere_aprobacion"]
-        validators = []  # el choque de orden se valida abajo con un mensaje claro
+        validators = []
 
     def validate_nombre(self, valor):
         return sin_html(valor)
@@ -299,9 +253,6 @@ class TipoTrabajoSerializer(EstrictoMixin, serializers.ModelSerializer):
         return sin_html(valor)
 
 
-# ==============================================================================
-# PIEZAS DE LA FICHA (UI-03)
-# ==============================================================================
 class RegistroEtapaSerializer(serializers.ModelSerializer):
     etapa = serializers.CharField(source="etapa.nombre", read_only=True)
     orden = serializers.IntegerField(source="etapa.orden", read_only=True)
@@ -314,7 +265,6 @@ class RegistroEtapaSerializer(serializers.ModelSerializer):
 
 
 class ArchivoSerializer(serializers.ModelSerializer):
-    """Metadatos del archivo. No incluye la ruta física: se descarga por una vista protegida."""
     subido_por = UsuarioResumenSerializer(read_only=True)
     revision = serializers.SerializerMethodField()
 
@@ -329,7 +279,6 @@ class ArchivoSerializer(serializers.ModelSerializer):
 
 
 class TrabajoInsumoSerializer(serializers.ModelSerializer):
-    """Se usa para leer (con nombre) y para escribir (id_insumo + cantidad) al crear la orden."""
     nombre = serializers.CharField(source="insumo.nombre", read_only=True)
     unidad = serializers.CharField(source="insumo.unidad", read_only=True)
     cantidad = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
@@ -348,14 +297,7 @@ class AprobacionSerializer(serializers.ModelSerializer):
         fields = ["id_aprobacion", "archivo", "resultado", "observacion", "aprobado_por", "fecha"]
 
 
-# ==============================================================================
-# TRABAJOS: lista (UI-02) y ficha (UI-03)
-# ==============================================================================
 class TrabajoListaSerializer(serializers.ModelSerializer):
-    """
-    Para la lista usa en la vista:
-    Trabajo.objects.select_related("tipo", "etapa_actual__area").prefetch_related("registros_etapa__responsable")
-    """
     tipo = serializers.CharField(source="tipo.nombre", read_only=True)
     estado_texto = serializers.CharField(source="get_estado_display", read_only=True)
     etapa_actual = serializers.CharField(source="etapa_actual.nombre", read_only=True)
@@ -397,7 +339,6 @@ class TrabajoDetalleSerializer(TrabajoListaSerializer):
         return registro.motivo_detencion if registro and obj.estado == EstadoTrabajo.DETENIDO else None
 
     def get_etapas_flujo(self, obj):
-        """Línea de etapas del flujo para pintar el avance (hecha / actual / pendiente)."""
         actual = obj.etapa_actual.orden
         cerrado = obj.estado == EstadoTrabajo.TERMINADO
         return [
@@ -411,11 +352,7 @@ class TrabajoDetalleSerializer(TrabajoListaSerializer):
         ]
 
 
-# ==============================================================================
-# TRABAJOS: crear y editar (UI-04 · CP-08 / CP-09 / CP-11 / CP-18)
-# ==============================================================================
 class CamposOrdenMixin:
-    """Validaciones compartidas entre crear y editar la orden."""
 
     def validate_descripcion(self, valor):
         valor = sin_html(valor)
@@ -464,7 +401,6 @@ class TrabajoCrearSerializer(EstrictoMixin, CamposOrdenMixin, serializers.ModelS
 
     @staticmethod
     def siguiente_codigo():
-        """OT-AAAA-NNNN correlativo por año. El select_for_update evita códigos repetidos."""
         anio = timezone.localdate().year
         ultimo = (
             Trabajo.objects.select_for_update()
@@ -499,7 +435,6 @@ class TrabajoCrearSerializer(EstrictoMixin, CamposOrdenMixin, serializers.ModelS
 
 
 class TrabajoEditarSerializer(EstrictoMixin, CamposOrdenMixin, serializers.ModelSerializer):
-    """Edita los datos de la orden. Exige la 'version' que el usuario tenía en pantalla."""
     version = serializers.IntegerField(min_value=1)
 
     class Meta:
@@ -515,7 +450,6 @@ class TrabajoEditarSerializer(EstrictoMixin, CamposOrdenMixin, serializers.Model
     def update(self, instancia, datos):
         version = datos.pop("version")
         antes = {c: str(getattr(instancia, c)) for c in datos}
-        # UPDATE ... WHERE version = X: si otro usuario guardó antes, no se toca nada (CP-18)
         filas = Trabajo.objects.filter(pk=instancia.pk, version=version).update(version=F("version") + 1, **datos)
         if filas == 0:
             raise Conflicto()
@@ -525,12 +459,7 @@ class TrabajoEditarSerializer(EstrictoMixin, CamposOrdenMixin, serializers.Model
         return instancia
 
 
-# ==============================================================================
-# ACCIONES DE LA FICHA (UI-03 · CP-04 / CP-14 / CP-25)
-# La lógica de avanzar/detener va en la vista; estos serializers solo validan la entrada.
-# ==============================================================================
 class VersionSerializer(serializers.Serializer):
-    """Completar etapa, reanudar o cancelar: solo necesitan la versión vista en pantalla."""
     version = serializers.IntegerField(min_value=1)
 
 
@@ -557,9 +486,6 @@ class ReasignarSerializer(VersionSerializer):
         return usuario
 
 
-# ==============================================================================
-# ARCHIVOS (UI-04 / UI-05 · SEG-07 / CP-12)
-# ==============================================================================
 FIRMAS = {
     "pdf": [b"%PDF-"],
     "ai": [b"%PDF-", b"%!PS-Adobe"],
@@ -573,7 +499,6 @@ SVG_PELIGROSO = re.compile(rb"<script|javascript:|\son\w+\s*=|<foreignObject", r
 
 
 class ArchivoSubidaSerializer(serializers.Serializer):
-    """Sube un archivo a una orden. La vista debe pasar context={'request': ..., 'trabajo': ...}."""
     archivo = serializers.FileField(allow_empty_file=False, use_url=False)
     tipo = serializers.ChoiceField(choices=TipoArchivo.choices, default=TipoArchivo.DISENO)
 
@@ -597,7 +522,6 @@ class ArchivoSubidaSerializer(serializers.Serializer):
             if b"<svg" not in contenido[:4096].lower() or SVG_PELIGROSO.search(contenido):
                 raise serializers.ValidationError("El SVG no es válido o contiene código ejecutable.")
         elif not any(cabecera.startswith(f) for f in FIRMAS[ext]):
-            # Ej.: un .exe renombrado a .pdf empieza con "MZ" y se rechaza aquí
             raise serializers.ValidationError("El contenido del archivo no corresponde a su extensión.")
 
         archivo.nombre_limpio = nombre
@@ -628,7 +552,6 @@ class ArchivoSubidaSerializer(serializers.Serializer):
             hash_sha256=sha.hexdigest(),
             subido_por=usuario_actual(self),
         )
-        # upload_to=ruta_archivo_privado → trabajos/{id_trabajo}/{uuid}.{ext}
         archivo.clave_objeto.save(subido.nombre_limpio, subido, save=False)
         archivo.save()
         registrar_auditoria(usuario_actual(self), "ARCHIVO_SUBIDO", "archivo", archivo.pk,
@@ -639,15 +562,7 @@ class ArchivoSubidaSerializer(serializers.Serializer):
         return ArchivoSerializer(instancia, context=self.context).data
 
 
-# ==============================================================================
-# APROBACIÓN DE DISEÑO (UI-05 · CP-06 / CP-07)
-# ==============================================================================
 class AprobacionCrearSerializer(EstrictoMixin, serializers.Serializer):
-    """
-    Revisa el último diseño de la orden. La vista pasa context={'request': ..., 'trabajo': ...}.
-    - APROBADO: se cierra la etapa de Diseño y la orden pasa EN_PROCESO a la etapa siguiente.
-    - RECHAZADO: exige observación; la orden queda en DISENO_PENDIENTE hasta que suban otro archivo.
-    """
     resultado = serializers.ChoiceField(choices=ResultadoRevision.choices)
     observacion = serializers.CharField(max_length=200, required=False, allow_blank=True)
     version = serializers.IntegerField(min_value=1)
@@ -708,9 +623,6 @@ class AprobacionCrearSerializer(EstrictoMixin, serializers.Serializer):
         return AprobacionSerializer(instancia, context=self.context).data
 
 
-# ==============================================================================
-# ALERTAS DE INSUMOS (UI-06 · CP-15)
-# ==============================================================================
 class AlertaInsumoSerializer(EstrictoMixin, serializers.ModelSerializer):
     insumo_nombre = serializers.CharField(source="insumo.nombre", read_only=True)
     trabajo = serializers.SlugRelatedField(
@@ -724,7 +636,7 @@ class AlertaInsumoSerializer(EstrictoMixin, serializers.ModelSerializer):
         fields = ["id_alerta", "insumo", "insumo_nombre", "trabajo", "estado",
                   "reportado_por", "creada_en", "resuelta_por", "resuelta_en"]
         read_only_fields = ["id_alerta", "estado", "creada_en", "resuelta_en"]
-        validators = []  # el duplicado se informa con 409 y un mensaje claro
+        validators = []
 
     def validate_insumo(self, insumo):
         if AlertaInsumo.objects.filter(insumo=insumo, estado=EstadoAlerta.ACTIVA).exists():
@@ -741,7 +653,6 @@ class AlertaInsumoSerializer(EstrictoMixin, serializers.ModelSerializer):
 
 
 class AlertaResolverSerializer(serializers.Serializer):
-    """Sin campos de entrada: la encargada solo confirma. Uso: AlertaResolverSerializer(alerta, data={}, context=...)."""
 
     def validate(self, datos):
         if self.instance.estado != EstadoAlerta.ACTIVA:
@@ -761,9 +672,6 @@ class AlertaResolverSerializer(serializers.Serializer):
         return AlertaInsumoSerializer(instancia, context=self.context).data
 
 
-# ==============================================================================
-# AUDITORÍA (UI-07 · CP-17) — solo lectura
-# ==============================================================================
 class EventoAuditoriaSerializer(serializers.ModelSerializer):
     usuario = serializers.CharField(source="usuario.usuario", read_only=True)
     nombre_usuario = serializers.CharField(source="usuario.nombre", read_only=True)

@@ -44,10 +44,9 @@ from .models import (
 
 MAX_INTENTOS_FALLIDOS = 5
 MINUTOS_BLOQUEO = 15
-MAX_TAMANO_ARCHIVO = 26214400  # 25 MB (SEG-07)
+MAX_TAMANO_ARCHIVO = 26214400
 EXTENSIONES_PERMITIDAS = {".pdf", ".png", ".jpg", ".jpeg", ".svg", ".ai"}
 
-# Firma real ("magic bytes") de cada formato: evita un .exe renombrado a .pdf (SEG-07 / CP-12)
 FIRMAS_ARCHIVO = {
     ".pdf": (b"%PDF-",),
     ".ai": (b"%PDF-", b"%!PS-Adobe"),
@@ -57,7 +56,6 @@ FIRMAS_ARCHIVO = {
 }
 SVG_PELIGROSO = re.compile(rb"<script|javascript:|\son\w+\s*=|<foreignObject", re.IGNORECASE)
 
-# Campos que acepta el formulario de UI-04. Cualquier otro (precio, teléfono...) se rechaza (RNF-04 / CP-09)
 CAMPOS_ORDEN = {
     "csrfmiddlewaretoken", "id_tipo", "ref_venta", "fecha_compromiso", "descripcion",
     "medidas", "cantidad", "insumo_id[]", "insumo_cantidad[]",
@@ -65,9 +63,6 @@ CAMPOS_ORDEN = {
 ARCHIVOS_ORDEN = {"archivo_diseno"}
 
 
-# ==============================================================================
-# UTILIDADES DE AUDITORÍA Y SEGURIDAD (OWASP)
-# ==============================================================================
 def registrar_auditoria(usuario, accion, entidad, id_entidad, valor_anterior=None, valor_nuevo=None):
     EventoAuditoria.objects.create(
         usuario=usuario,
@@ -80,9 +75,6 @@ def registrar_auditoria(usuario, accion, entidad, id_entidad, valor_anterior=Non
 
 
 def denegar_acceso(request, entidad, id_entidad="0", detalle="Acceso denegado por matriz de permisos"):
-    """
-    Registra intento no autorizado en evento_auditoria y retorna HTTP 403 (SEG-01 / CP-05).
-    """
     registrar_auditoria(
         usuario=request.user,
         accion="ACCESO_DENEGADO",
@@ -94,7 +86,6 @@ def denegar_acceso(request, entidad, id_entidad="0", detalle="Acceso denegado po
 
 
 def contenido_archivo_valido(archivo, ext):
-    """Revisa que el contenido real del archivo coincida con su extensión (SEG-07 / CP-12)."""
     archivo.seek(0)
     if ext == ".svg":
         contenido = archivo.read()
@@ -113,9 +104,6 @@ def leer_version(request):
 
 
 def usuario_puede_operar_etapa(usuario, trabajo):
-    """
-    Verifica matriz RBAC + restricción por área (SEG-01).
-    """
     rol = usuario.rol.nombre
     if rol in ("Administrador", "Encargada de producción"):
         return True
@@ -124,9 +112,6 @@ def usuario_puede_operar_etapa(usuario, trabajo):
     return False
 
 
-# ==============================================================================
-# UI-01: INICIO Y CIERRE DE SESIÓN (INTACTO)
-# ==============================================================================
 @never_cache
 @require_http_methods(["GET", "POST"])
 def login_view(request):
@@ -231,9 +216,6 @@ def logout_view(request):
     return redirect("login")
 
 
-# ==============================================================================
-# UI-02: LISTA Y BÚSQUEDA DE TRABAJOS (RF-03, RF-10)
-# ==============================================================================
 @login_required
 def lista_trabajos(request):
     q = request.GET.get("q", "").strip()
@@ -281,9 +263,6 @@ def lista_trabajos(request):
     return render(request, "trabajos.html", context)
 
 
-# ==============================================================================
-# UI-03: FICHA DE TRABAJO Y AVANCE DE ETAPA (RF-04, RF-05, RF-06, SEG-13)
-# ==============================================================================
 @login_required
 def ficha_trabajo(request, codigo):
     trabajo = get_object_or_404(
@@ -330,11 +309,9 @@ def completar_etapa(request, codigo):
         codigo=codigo,
     )
 
-    # 1. Verificar permiso por rol y área (SEG-01 / CP-05)
     if not usuario_puede_operar_etapa(request.user, trabajo):
         return denegar_acceso(request, "trabajo", trabajo.id_trabajo, "Intento de completar etapa sin permiso de área/rol")
 
-    # 1b. Una orden detenida debe reanudarse primero; una cerrada ya no avanza (RF-05)
     if trabajo.estado == EstadoTrabajo.DETENIDO:
         messages.error(request, "La orden está detenida. Reanúdala antes de completar la etapa.")
         return redirect("ficha_trabajo", codigo=codigo)
@@ -342,7 +319,6 @@ def completar_etapa(request, codigo):
         messages.error(request, "La orden ya está cerrada y no tiene etapas pendientes.")
         return redirect("ficha_trabajo", codigo=codigo)
 
-    # 2. Verificar bloqueo por diseño pendiente de aprobación (RF-12 / CP-06)
     if trabajo.estado == EstadoTrabajo.DISENO_PENDIENTE or trabajo.etapa_actual.requiere_aprobacion:
         tiene_aprobacion = AprobacionDiseno.objects.filter(
             trabajo=trabajo, resultado=ResultadoRevision.APROBADO
@@ -351,7 +327,6 @@ def completar_etapa(request, codigo):
             messages.error(request, "Operación bloqueada: Diseño pendiente de aprobación en UI-05.")
             return redirect("ficha_trabajo", codigo=codigo)
 
-    # 3. Verificar control de concurrencia optimista (SEG-13 / CP-18)
     try:
         version_enviada = int(request.POST.get("version", 0))
     except ValueError:
@@ -369,7 +344,6 @@ def completar_etapa(request, codigo):
     )
 
     with transaction.atomic():
-        # Cerrar registro de etapa actual
         reg_actual = RegistroEtapa.objects.filter(
             trabajo=trabajo, etapa=trabajo.etapa_actual, termino__isnull=True
         ).last()
@@ -464,7 +438,6 @@ def detener_trabajo(request, codigo):
 @login_required
 @require_POST
 def reanudar_trabajo(request, codigo):
-    """Vuelve a poner en curso una orden DETENIDA (RF-05 / CP-14)."""
     trabajo = get_object_or_404(Trabajo.objects.select_related("etapa_actual"), codigo=codigo)
 
     if not usuario_puede_operar_etapa(request.user, trabajo):
@@ -536,9 +509,6 @@ def reasignar_responsable(request, codigo):
     return redirect("ficha_trabajo", codigo=codigo)
 
 
-# ==============================================================================
-# DESCARGA PRIVADA CON URL FIRMADA TEMPORAL DE 5 MINUTOS (SEG-08 / CP-13)
-# ==============================================================================
 @login_required
 def descargar_archivo_firmado(request, id_archivo):
     archivo = get_object_or_404(Archivo, id_archivo=id_archivo)
@@ -583,7 +553,7 @@ def descargar_archivo_firmado(request, id_archivo):
 @login_required
 def servir_archivo_token(request, token):
     try:
-        data = signing.loads(token, salt="kotoduo-archivo", max_age=300)  # 5 minutos exactos
+        data = signing.loads(token, salt="kotoduo-archivo", max_age=300)
     except signing.SignatureExpired:
         return HttpResponseForbidden("Enlace firmado expirado (máximo 5 minutos).")
     except signing.BadSignature:
@@ -605,9 +575,6 @@ def servir_archivo_token(request, token):
     )
 
 
-# ==============================================================================
-# UI-04: CREACIÓN DE ORDEN DE TRABAJO (RF-01, RNF-04, SEG-07)
-# ==============================================================================
 @login_required
 @require_http_methods(["GET", "POST"])
 def nueva_orden(request):
@@ -615,7 +582,6 @@ def nueva_orden(request):
         return denegar_acceso(request, "trabajo", "nueva", "Perfil sin permiso para crear órdenes")
 
     if request.method == "POST":
-        # Campos de dinero o contacto (u otros desconocidos) no se aceptan (RNF-04 / SEG-09 / CP-09)
         no_permitidos = (set(request.POST.keys()) - CAMPOS_ORDEN) | (set(request.FILES.keys()) - ARCHIVOS_ORDEN)
         if no_permitidos:
             registrar_auditoria(
@@ -645,7 +611,6 @@ def nueva_orden(request):
             messages.error(request, "Complete los campos obligatorios y adjunte el archivo de diseño.")
             return redirect("nueva_orden")
 
-        # La fecha de compromiso debe ser válida y no anterior a hoy (RF-01 / CP-08)
         try:
             fecha_compromiso = parse_date(fecha_compromiso)
         except ValueError:
@@ -654,13 +619,11 @@ def nueva_orden(request):
             messages.error(request, "La fecha de compromiso no es válida o es anterior a hoy.")
             return redirect("nueva_orden")
 
-        # Validar extensión y tamaño máximo 25 MB (SEG-07 / CP-12)
         ext = os.path.splitext(archivo_subido.name)[1].lower()
         if ext not in EXTENSIONES_PERMITIDAS or archivo_subido.size > MAX_TAMANO_ARCHIVO:
             messages.error(request, "Formato o tamaño de archivo no permitido (solo PDF, PNG, JPG, SVG, AI hasta 25 MB).")
             return redirect("nueva_orden")
 
-        # Validar que el contenido real corresponda a la extensión (SEG-07 / CP-12)
         if archivo_subido.size == 0 or not contenido_archivo_valido(archivo_subido, ext):
             messages.error(request, "El contenido del archivo no corresponde a su formato o contiene código no permitido.")
             return redirect("nueva_orden")
@@ -671,15 +634,12 @@ def nueva_orden(request):
             messages.error(request, "El tipo de trabajo seleccionado no tiene etapas configuradas.")
             return redirect("nueva_orden")
 
-        # Calcular SHA-256 antes de guardar
         sha256 = hashlib.sha256()
         for chunk in archivo_subido.chunks():
             sha256.update(chunk)
         hash_hex = sha256.hexdigest()
 
-        # Generar correlativo OT-AAAA-NNNN
         anio = timezone.now().year
-        # Se toma el número MÁS ALTO del año (no la última fila creada) para no repetir códigos (RF-01)
         ultimo = Trabajo.objects.filter(codigo__startswith=f"OT-{anio}-").order_by("-codigo").first()
         siguiente_num = (int(ultimo.codigo.split("-")[-1]) + 1) if ultimo else 109
         codigo_ot = f"OT-{anio}-{siguiente_num:04d}"
@@ -711,7 +671,6 @@ def nueva_orden(request):
                 inicio=timezone.now(),
             )
 
-            # Guardar archivo físico en PRIVATE_MEDIA_ROOT
             rel_dir = os.path.join("trabajos", str(trabajo.id_trabajo))
             abs_dir = os.path.join(settings.PRIVATE_MEDIA_ROOT, rel_dir)
             os.makedirs(abs_dir, exist_ok=True)
@@ -725,7 +684,6 @@ def nueva_orden(request):
                 for chunk in archivo_subido.chunks():
                     destino.write(chunk)
 
-            # Guardar metadatos + ruta privada en BD
             Archivo.objects.create(
                 trabajo=trabajo,
                 tipo=TipoArchivo.DISENO,
@@ -737,7 +695,6 @@ def nueva_orden(request):
                 subido_por=request.user,
             )
 
-            # Guardar insumos requeridos (N:M)
             insumo_ids = request.POST.getlist("insumo_id[]")
             cantidades = request.POST.getlist("insumo_cantidad[]")
             for ins_id, cant in zip(insumo_ids, cantidades):
@@ -772,12 +729,9 @@ def nueva_orden(request):
     return render(request, "nueva_orden.html", context)
 
 
-# ==============================================================================
-# UI-05: APROBACIÓN FORMAL DE DISEÑO (RF-12 / CP-07)
-# ==============================================================================
 
 ROLES_APROBAR_DISENO = ("Encargada de producción", "Administrador", "Vendedor")
-MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 @login_required
@@ -799,9 +753,6 @@ def aprobacion_diseno(request, codigo):
     if request.method == "POST":
         accion_form = request.POST.get("accion_form", "validar_diseno")
 
-        # ------------------------------------------------------------------
-        # 1) SUBIR / REEMPLAZAR ARCHIVO DE DISEÑO (SIN DUPLICAR)
-        # ------------------------------------------------------------------
         if accion_form == "subir_diseno":
             uploaded = request.FILES.get("archivo_arte")
             if not uploaded:
@@ -838,7 +789,6 @@ def aprobacion_diseno(request, codigo):
             tipo_diseno = getattr(TipoArchivo, "DISENO", TipoArchivo.values[0])
 
             with transaction.atomic():
-                # Eliminar archivos físicos y registros previos de diseño de esta orden
                 archivos_previos = Archivo.objects.filter(trabajo=trabajo, tipo=tipo_diseno)
                 for prev in archivos_previos:
                     clave_prev = (getattr(prev.clave_objeto, "name", "") or str(prev.clave_objeto or "")).lstrip("/")
@@ -871,9 +821,6 @@ def aprobacion_diseno(request, codigo):
             messages.success(request, f"Diseño actualizado con '{nuevo_archivo.nombre_original}'.")
             return redirect("aprobacion_diseno", codigo=trabajo.codigo)
 
-        # ------------------------------------------------------------------
-        # 2) APROBAR O RECHAZAR DISEÑO
-        # ------------------------------------------------------------------
         id_archivo = request.POST.get("id_archivo")
         resultado = request.POST.get("resultado", "").strip().upper()
         observacion = request.POST.get("observacion", "").strip()
@@ -930,7 +877,6 @@ def aprobacion_diseno(request, codigo):
             messages.success(request, f"Diseño aprobado en nombre del cliente. Orden {trabajo.codigo} liberada a taller.")
             return redirect("ficha_trabajo", codigo=trabajo.codigo)
 
-        # Caso RECHAZADO
         trabajo.estado = EstadoTrabajo.DISENO_PENDIENTE
         trabajo.version += 1
         trabajo.save(update_fields=["estado", "version"])
@@ -967,9 +913,6 @@ def aprobacion_diseno(request, codigo):
     return render(request, "aprobacion_diseno.html", context)
 
 
-# ==============================================================================
-# UI-06: REPORTE RÁPIDO DE INSUMOS CRÍTICOS (RF-14 / CP-15)
-# ==============================================================================
 ROLES_CREAR_ALERTA = ("Operario", "Vendedor", "Encargada de producción", "Administrador")
 ROLES_RESOLVER_ALERTA = ("Encargada de producción", "Administrador")
 
@@ -1000,7 +943,6 @@ def insumos_view(request):
         ).first()
 
         if alerta_activa:
-            # Permitir escalar de "Stock bajo" a "Agotado"
             if (
                 alerta_activa.urgencia == NivelUrgencia.STOCK_BAJO
                 and urgencia_val == NivelUrgencia.AGOTADO
@@ -1093,9 +1035,6 @@ def resolver_alerta_insumo(request, id_alerta):
     messages.success(request, f"Insumo '{alerta.insumo.nombre}' marcado como repuesto por {request.user.nombre}.")
     return redirect("insumos")
 
-# ==============================================================================
-# UI-07: TABLERO GLOBAL Y ADMINISTRACIÓN (RF-02, RF-08, RF-09, RF-11)
-# ==============================================================================
 @login_required
 def tablero_admin(request):
     if request.user.rol.nombre not in ("Encargada de producción", "Administrador"):
@@ -1150,7 +1089,7 @@ def crear_usuario_admin(request):
     area = get_object_or_404(Area, id_area=id_area) if id_area else None
 
     try:
-        validate_password(password)  # Exige mínimo 12 caracteres y rechaza claves débiles (SEG-03 / CP-16)
+        validate_password(password)
         nuevo_user = Usuario.objects.create_user(
             usuario=usuario,
             nombre=nombre,

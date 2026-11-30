@@ -1,13 +1,3 @@
-"""
-Panel /admin de Django para Kotoduo (soporte técnico y mantenimiento).
-
-El dueño del taller administra el sistema desde UI-07; este panel es para la cuenta técnica
-(is_staff=True). Reglas aplicadas:
-  - Las contraseñas se guardan con Argon2id y se validan con AUTH_PASSWORD_VALIDATORS.
-  - Nada se borra: usuarios y órdenes se desactivan/cancelan (on_delete=RESTRICT en el modelo).
-  - La auditoría es de solo lectura y cada cambio hecho aquí queda registrado en ella (SEG-12).
-  - La ruta física de los archivos no se muestra ni se edita (SEG-08).
-"""
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
@@ -40,16 +30,11 @@ admin.site.site_title = "Kotoduo admin"
 admin.site.index_title = "Mantenimiento del sistema"
 
 
-# ==============================================================================
-# UTILIDADES
-# ==============================================================================
 def a_texto(valores):
-    """Deja los valores en formato JSON simple para guardarlos en la auditoría."""
     return {k: (str(v) if v is not None else None) for k, v in valores.items() if not k.startswith("password")}
 
 
 class AuditadoAdmin(admin.ModelAdmin):
-    """Registra en evento_auditoria cada creación o edición hecha desde /admin."""
 
     def save_model(self, request, obj, form, change):
         antes = None
@@ -69,7 +54,6 @@ class AuditadoAdmin(admin.ModelAdmin):
 
 
 class SinBorrarMixin:
-    """Los registros con historial no se eliminan; se desactivan o cancelan."""
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -87,9 +71,6 @@ class SoloLecturaInline(admin.TabularInline):
         return False
 
 
-# ==============================================================================
-# ROL Y ÁREA
-# ==============================================================================
 @admin.register(Rol)
 class RolAdmin(SinBorrarMixin, AuditadoAdmin):
     list_display = ("id_rol", "nombre", "cantidad_usuarios")
@@ -110,11 +91,7 @@ class AreaAdmin(SinBorrarMixin, AuditadoAdmin):
         return obj.usuarios.filter(activo=True).count()
 
 
-# ==============================================================================
-# USUARIOS
-# ==============================================================================
 class UsuarioCreacionForm(BaseUserCreationForm):
-    """Formulario de alta: pide la clave dos veces y la valida (mín. 12, no común, etc.)."""
 
     class Meta:
         model = Usuario
@@ -186,7 +163,7 @@ class UsuarioAdmin(SinBorrarMixin, AuditadoAdmin, BaseUserAdmin):
 
     @admin.action(description="Desactivar usuarios seleccionados")
     def desactivar(self, request, queryset):
-        queryset = queryset.exclude(pk=request.user.pk)  # nadie se desactiva a sí mismo
+        queryset = queryset.exclude(pk=request.user.pk)
         for u in queryset:
             u.activo = False
             u.save(update_fields=["activo"])
@@ -204,9 +181,6 @@ class UsuarioAdmin(SinBorrarMixin, AuditadoAdmin, BaseUserAdmin):
         self.message_user(request, f"{queryset.count()} usuario(s) activado(s).", messages.SUCCESS)
 
 
-# ==============================================================================
-# FLUJOS: tipo de trabajo con sus etapas
-# ==============================================================================
 class EtapaFlujoInline(admin.TabularInline):
     model = EtapaFlujo
     extra = 0
@@ -236,9 +210,6 @@ class EtapaFlujoAdmin(SinBorrarMixin, AuditadoAdmin):
     ordering = ("tipo", "orden")
 
 
-# ==============================================================================
-# TRABAJOS (con su historial dentro de la ficha)
-# ==============================================================================
 class RegistroEtapaInline(SoloLecturaInline):
     model = RegistroEtapa
     fields = ("etapa", "responsable", "inicio", "termino", "motivo_detencion")
@@ -295,7 +266,6 @@ class TrabajoAdmin(SinBorrarMixin, AuditadoAdmin):
     }
 
     def has_add_permission(self, request):
-        # Las órdenes se crean desde UI-04 (código correlativo, etapa inicial y auditoría)
         return False
 
     @admin.display(description="Descripción")
@@ -313,7 +283,7 @@ class TrabajoAdmin(SinBorrarMixin, AuditadoAdmin):
             and obj.fecha_compromiso < timezone.localdate()
 
     def save_model(self, request, obj, form, change):
-        obj.version = (obj.version or 0) + 1  # mantiene la concurrencia optimista de la API
+        obj.version = (obj.version or 0) + 1
         super().save_model(request, obj, form, change)
 
     @admin.action(description="Cancelar órdenes seleccionadas")
@@ -332,16 +302,13 @@ class TrabajoAdmin(SinBorrarMixin, AuditadoAdmin):
         self.message_user(request, f"{total} orden(es) cancelada(s).", messages.SUCCESS)
 
 
-# ==============================================================================
-# ARCHIVOS Y APROBACIONES (solo lectura: se generan desde la app)
-# ==============================================================================
 @admin.register(Archivo)
 class ArchivoAdmin(SinBorrarMixin, admin.ModelAdmin):
     list_display = ("nombre_original", "trabajo", "tipo", "mime", "tamano_bytes", "subido_por", "subido_en")
     list_filter = ("tipo", "mime")
     search_fields = ("nombre_original", "trabajo__codigo", "hash_sha256")
     list_select_related = ("trabajo", "subido_por")
-    exclude = ("clave_objeto",)  # la ruta privada no se expone (SEG-08)
+    exclude = ("clave_objeto",)
 
     def has_add_permission(self, request):
         return False
@@ -378,9 +345,6 @@ class RegistroEtapaAdmin(SinBorrarMixin, admin.ModelAdmin):
         return False
 
 
-# ==============================================================================
-# INSUMOS Y ALERTAS
-# ==============================================================================
 @admin.register(Insumo)
 class InsumoAdmin(SinBorrarMixin, AuditadoAdmin):
     list_display = ("nombre", "unidad", "alerta_activa")
@@ -419,16 +383,12 @@ class AlertaInsumoAdmin(SinBorrarMixin, admin.ModelAdmin):
         self.message_user(request, f"{total} alerta(s) resuelta(s).", messages.SUCCESS)
 
     def get_actions(self, request):
-        # La acción de resolver no depende del permiso de edición (que está apagado)
         acciones = super().get_actions(request)
         if "resolver" not in acciones:
             acciones["resolver"] = self.get_action("resolver")
         return acciones
 
 
-# ==============================================================================
-# AUDITORÍA (inmutable)
-# ==============================================================================
 @admin.register(EventoAuditoria)
 class EventoAuditoriaAdmin(admin.ModelAdmin):
     list_display = ("fecha", "usuario", "accion", "entidad", "id_entidad")
@@ -443,7 +403,7 @@ class EventoAuditoriaAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        return False  # se puede ver el detalle, pero no modificar
+        return False
 
     def has_delete_permission(self, request, obj=None):
         return False

@@ -10,22 +10,11 @@ from django.contrib.auth.models import (
 )
 
 
-# ==============================================================================
-# UTILIDADES PARA ALMACENAMIENTO PRIVADO (SEG-07 / SEG-08)
-# ==============================================================================
 def ruta_archivo_privado(instance, filename):
-    """
-    Genera la ruta exacta exigida por el diccionario de datos (Tabla 8):
-    trabajos/{id_trabajo}/{uuid}.{extension}
-    Nunca usa el nombre original del archivo como ruta física.
-    """
     ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else 'bin'
     return f"trabajos/{instance.trabajo_id}/{instance.id_archivo}.{ext}"
 
 
-# ==============================================================================
-# 1. TABLA: rol (Tabla 1 del Diccionario de Datos)
-# ==============================================================================
 class Rol(models.Model):
     id_rol = models.SmallAutoField(primary_key=True)
     nombre = models.CharField(
@@ -43,9 +32,6 @@ class Rol(models.Model):
         return self.nombre
 
 
-# ==============================================================================
-# 2. TABLA: area (Tabla 2 del Diccionario de Datos)
-# ==============================================================================
 class Area(models.Model):
     id_area = models.SmallAutoField(primary_key=True)
     nombre = models.CharField(
@@ -63,9 +49,6 @@ class Area(models.Model):
         return self.nombre
 
 
-# ==============================================================================
-# 3. TABLA: usuario (Tabla 3 del Diccionario de Datos)
-# ==============================================================================
 class UsuarioManager(BaseUserManager):
     def create_user(self, usuario, nombre, rol, password=None, area=None, **extra_fields):
         if not usuario:
@@ -81,16 +64,12 @@ class UsuarioManager(BaseUserManager):
             area=area,
             **extra_fields,
         )
-        user.set_password(password)  # Usa Argon2PasswordHasher configurado en settings.py
+        user.set_password(password)
         user.full_clean()
         user.save(using=self._db)
         return user
 
     def create_superuser(self, usuario, nombre, password=None, **extra_fields):
-        """
-        Crea cuenta técnica de desarrollador/mantenimiento para /admin de Django.
-        El dueño de Kotoduo usa una cuenta normal con rol='Administrador' e is_staff=False.
-        """
         rol_admin, _ = Rol.objects.get_or_create(nombre="Administrador")
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
@@ -142,7 +121,6 @@ class Usuario(AbstractBaseUser, PermissionsMixin):
     intentos_fallidos = models.SmallIntegerField(default=0)
     bloqueado_hasta = models.DateTimeField(null=True, blank=True)
 
-    # Distingue soporte técnico (/admin) del usuario administrador de negocio (UI-07)
     is_staff = models.BooleanField(default=False)
 
     objects = UsuarioManager()
@@ -172,9 +150,6 @@ class Usuario(AbstractBaseUser, PermissionsMixin):
         return f"{self.nombre} ({self.usuario})"
 
 
-# ==============================================================================
-# 4. TABLA: tipo_trabajo (Tabla 4 del Diccionario de Datos)
-# ==============================================================================
 class TipoTrabajo(models.Model):
     id_tipo = models.SmallAutoField(primary_key=True)
     nombre = models.CharField(max_length=50, unique=True)
@@ -189,9 +164,6 @@ class TipoTrabajo(models.Model):
         return self.nombre
 
 
-# ==============================================================================
-# 5. TABLA: etapa_flujo (Tabla 5 del Diccionario de Datos)
-# ==============================================================================
 class EtapaFlujo(models.Model):
     id_etapa = models.AutoField(primary_key=True)
     tipo = models.ForeignKey(
@@ -230,9 +202,6 @@ class EtapaFlujo(models.Model):
         return f"{self.tipo.nombre} - {self.orden}. {self.nombre}"
 
 
-# ==============================================================================
-# 6. TABLA: trabajo (Tabla 6 del Diccionario de Datos)
-# ==============================================================================
 class EstadoTrabajo(models.TextChoices):
     DISENO_PENDIENTE = "DISENO_PENDIENTE", "Diseño pendiente"
     EN_PROCESO = "EN_PROCESO", "En proceso"
@@ -329,9 +298,6 @@ class Trabajo(models.Model):
         return f"{self.codigo} ({self.get_estado_display()})"
 
 
-# ==============================================================================
-# 7. TABLA: registro_etapa (Tabla 7 del Diccionario de Datos)
-# ==============================================================================
 class RegistroEtapa(models.Model):
     id_registro = models.BigAutoField(primary_key=True)
     trabajo = models.ForeignKey(
@@ -374,9 +340,6 @@ class RegistroEtapa(models.Model):
         return f"{self.trabajo.codigo} - {self.etapa.nombre}"
 
 
-# ==============================================================================
-# 8. TABLA: archivo (Tabla 8 del Diccionario de Datos - Opción A FileField Privado)
-# ==============================================================================
 class TipoArchivo(models.TextChoices):
     DISENO = "DISENO", "Diseño"
     FOTO = "FOTO", "Foto de avance"
@@ -440,9 +403,6 @@ class Archivo(models.Model):
         return f"{self.nombre_original} ({self.trabajo.codigo})"
 
 
-# ==============================================================================
-# 9. TABLA: aprobacion_diseno (Tabla 9 del Diccionario de Datos)
-# ==============================================================================
 class ResultadoRevision(models.TextChoices):
     APROBADO = "APROBADO", "Aprobado"
     RECHAZADO = "RECHAZADO", "Rechazado"
@@ -494,9 +454,6 @@ class AprobacionDiseno(models.Model):
         return f"{self.trabajo.codigo} - {self.resultado}"
 
 
-# ==============================================================================
-# 10. TABLA: insumo (Tabla 10 del Diccionario de Datos)
-# ==============================================================================
 class Insumo(models.Model):
     id_insumo = models.AutoField(primary_key=True)
     nombre = models.CharField(max_length=60, unique=True)
@@ -511,9 +468,6 @@ class Insumo(models.Model):
         return f"{self.nombre} ({self.unidad})"
 
 
-# ==============================================================================
-# 11. TABLA: trabajo_insumo (Tabla 11 del Diccionario de Datos)
-# ==============================================================================
 class TrabajoInsumo(models.Model):
     trabajo = models.ForeignKey(
         Trabajo,
@@ -552,9 +506,6 @@ class TrabajoInsumo(models.Model):
         return f"{self.trabajo.codigo} - {self.insumo.nombre}: {self.cantidad}"
 
 
-# ==============================================================================
-# 12. TABLA: alerta_insumo (Tabla 12 del Diccionario de Datos)
-# ==============================================================================
 class EstadoAlerta(models.TextChoices):
     ACTIVA = "ACTIVA", "Activa"
     RESUELTA = "RESUELTA", "Resuelta"
@@ -633,9 +584,6 @@ class AlertaInsumo(models.Model):
         return f"Alerta {self.insumo.nombre} ({self.estado})"
 
 
-# ==============================================================================
-# 13. TABLA: evento_auditoria (Tabla 13 del Diccionario de Datos - Inmutable)
-# ==============================================================================
 class EventoAuditoria(models.Model):
     id_evento = models.BigAutoField(primary_key=True)
     usuario = models.ForeignKey(
