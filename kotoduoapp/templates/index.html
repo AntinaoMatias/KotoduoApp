@@ -1,49 +1,32 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kotoduo · Inicio de Sesión (UI-01)</title>
-  <!-- Carga de Tailwind CSS y tipografía Inter -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="icon" type="image/png" href="{% static 'img/image.png' %}" />
+  <link rel="apple-touch-icon" href="{% static 'img/image.png' %}" />
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
-          colors: {
-            koto: {
-              cyan: '#4EB1D6',
-              mid: '#04629B',
-              dark: '#165184',
-              gray: '#D1D3D4',
-              white: '#FFFFFF'
-            }
-          }
-        }
-      }
-    };
-  </script>
-</head>
-<body class="font-sans min-h-screen bg-gradient-to-br from-koto-dark via-koto-mid to-koto-cyan flex items-center justify-center p-4 sm:p-6">
+  <script src="https://cdn.tailwindcss.com"></script>
 
-  <!-- Tarjeta principal de inicio de sesión (adaptable desde 360px) -->
-  <main class="w-full max-w-md bg-koto-white rounded-2xl border border-koto-gray shadow-2xl p-6 sm:p-8">
-    
-    <!-- Encabezado con logotipo oficial Kotoduo y fallback SVG -->
+  <link rel="stylesheet" href="{% static 'css/login.css' %}" />
+</head>
+<body class="bg-koto-gradient min-h-screen flex items-center justify-center p-4 sm:p-6">
+
+  <main class="login-card w-full max-w-md rounded-2xl shadow-2xl p-6 sm:p-8">
     <header class="text-center mb-6">
       <div class="inline-flex items-center justify-center">
         <img
-          src="https://kotoduo.cl/wp-content/uploads/2021/08/kotoduo-logo-1.jpg"
+          id="brandLogoImg"
+          src="{% static 'img/image.png' %}"
           alt="Kotoduo Productora Publicitaria"
           class="h-12 sm:h-14 w-auto object-contain rounded-lg"
-          onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';"
         />
-        <!-- Fallback SVG con la paleta exacta si no hay conexión externa -->
-        <span style="display:none" class="items-center gap-2.5">
+        <span id="brandLogoFallback" class="hidden items-center gap-2.5">
           <svg viewBox="0 0 64 64" class="h-12 w-12" aria-label="Logo Kotoduo">
             <circle cx="32" cy="32" r="28" fill="none" stroke="#D1D3D4" stroke-width="5"/>
             <polygon points="32,6 58,32 32,32" fill="#4EB1D6"/>
@@ -53,25 +36,31 @@
             <text x="23" y="40" fill="#FFFFFF" font-family="Inter, sans-serif" font-weight="800" font-size="24">k</text>
             <circle cx="43" cy="24" r="3" fill="#FFFFFF"/>
           </svg>
-          <span class="font-extrabold text-koto-mid tracking-tight text-2xl">kotoduo</span>
+          <span class="brand-fallback-text font-extrabold tracking-tight text-2xl">kotoduo</span>
         </span>
       </div>
 
-      <h1 class="mt-4 text-lg sm:text-xl font-extrabold text-koto-dark tracking-tight">
-        Sistema de Trazabilidad Kotoduo
+      <h1 class="koto-title mt-4 text-lg sm:text-xl font-extrabold tracking-tight">
+        Kotoduo App
       </h1>
-      <p class="mt-1 text-xs sm:text-sm text-koto-mid font-medium">
-        Ingresa tus credenciales corporativas para continuar
+      <p class="koto-subtitle mt-1 text-xs sm:text-sm font-medium">
+        Ingresa tus credenciales para continuar
       </p>
     </header>
 
-    <!-- Caja de mensajes de estado / error (reemplaza alert()) -->
-    <div id="statusBanner" role="alert" class="hidden mb-4 p-3 rounded-xl text-xs font-medium leading-relaxed"></div>
+    <!-- Banner de error del servidor o validación cliente -->
+    <div
+      id="statusBanner"
+      role="alert"
+      class="{% if error_msg %}bg-rose-50 border border-rose-300 text-rose-900{% else %}hidden{% endif %} mb-4 p-3 rounded-xl text-xs font-medium leading-relaxed"
+    >
+      {{ error_msg|default:"" }}
+    </div>
 
-    <!-- Formulario de autenticación -->
-    <form id="loginForm" class="space-y-4" novalidate>
+    <form id="loginForm" method="POST" action="{% url 'login' %}" class="space-y-4" novalidate>
+      {% csrf_token %}
       <div>
-        <label for="username" class="block text-xs font-bold text-koto-dark mb-1.5">
+        <label for="username" class="koto-label block text-xs font-bold mb-1.5">
           Usuario
         </label>
         <input
@@ -79,14 +68,15 @@
           name="username"
           type="text"
           autocomplete="username"
+          value="{{ username_previo|default:'' }}"
           placeholder="ej. bianca.bordado"
           required
-          class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-koto-gray text-koto-dark bg-slate-50/70 placeholder:text-slate-400 focus:outline-none focus:bg-koto-white focus:border-koto-mid focus:ring-2 focus:ring-koto-cyan/40 transition"
+          class="koto-input w-full px-3.5 py-2.5 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition"
         />
       </div>
 
       <div>
-        <label for="password" class="block text-xs font-bold text-koto-dark mb-1.5">
+        <label for="password" class="koto-label block text-xs font-bold mb-1.5">
           Contraseña
         </label>
         <div class="relative">
@@ -97,106 +87,39 @@
             autocomplete="current-password"
             placeholder="••••••••••••"
             required
-            class="w-full px-3.5 py-2.5 pr-16 text-sm rounded-xl border border-koto-gray text-koto-dark bg-slate-50/70 placeholder:text-slate-400 focus:outline-none focus:bg-koto-white focus:border-koto-mid focus:ring-2 focus:ring-koto-cyan/40 transition"
+            class="koto-input w-full px-3.5 py-2.5 pr-16 text-sm rounded-xl bg-slate-50/70 placeholder:text-slate-400 transition"
           />
           <button
             type="button"
             id="togglePasswordBtn"
-            class="absolute inset-y-0 right-2.5 my-auto px-2 py-1 text-[11px] font-bold text-koto-mid hover:text-koto-dark rounded-lg focus:outline-none"
+            class="koto-toggle-btn absolute inset-y-0 right-2.5 my-auto px-2 py-1 text-[11px] font-bold rounded-lg focus:outline-none"
           >
             Mostrar
           </button>
         </div>
       </div>
 
-      <!-- Aviso de seguridad RNF-02 -->
-      <div class="p-3 rounded-xl bg-sky-50 border border-koto-cyan text-[11px] text-koto-dark leading-relaxed">
-        Bloqueo automático tras <strong>5 intentos fallidos</strong> durante 15 minutos. Sesiones con cookie segura y auditoría inmutable.
+      <div class="koto-info-box p-3 rounded-xl bg-sky-50 text-[11px] leading-relaxed">
+        Bloqueo automático tras <strong>5 intentos fallidos</strong> durante 15 minutos.
       </div>
 
       <button
         type="submit"
         id="submitBtn"
-        class="w-full py-3 px-4 rounded-xl bg-koto-mid hover:bg-koto-dark active:scale-[0.99] text-koto-white text-sm font-bold shadow-md transition cursor-pointer"
+        {% if cuenta_bloqueada %}disabled{% endif %}
+        class="koto-submit-btn w-full py-3 px-4 rounded-xl active:scale-[0.99] text-sm font-bold shadow-md transition cursor-pointer {% if cuenta_bloqueada %}opacity-50 cursor-not-allowed{% endif %}"
       >
         Ingresar
       </button>
     </form>
 
-    <!-- Pie de tarjeta sin enlace de autorrecuperación -->
-    <footer class="mt-6 pt-4 border-t border-koto-gray/60 text-center">
+    <footer class="koto-footer mt-6 pt-4 text-center">
       <p class="text-[11px] text-slate-500">
-        ¿Problemas de acceso? Contacta al <strong class="text-koto-dark font-semibold">Administrador del sistema</strong>
+        ¿Problemas de acceso? Contacta al <strong class="koto-admin-text font-semibold">Administrador del sistema</strong>
       </p>
     </footer>
   </main>
 
-  <script>
-    // Lógica de interacción y simulación de bloqueo por intentos fallidos (RNF-02)
-    document.addEventListener('DOMContentLoaded', () => {
-      const form = document.getElementById('loginForm');
-      const usernameInput = document.getElementById('username');
-      const passwordInput = document.getElementById('password');
-      const togglePasswordBtn = document.getElementById('togglePasswordBtn');
-      const statusBanner = document.getElementById('statusBanner');
-      const submitBtn = document.getElementById('submitBtn');
-
-      let failedAttempts = 0;
-      const MAX_ATTEMPTS = 5;
-
-      // Alternar visibilidad de la contraseña
-      togglePasswordBtn.addEventListener('click', () => {
-        const isHidden = passwordInput.type === 'password';
-        passwordInput.type = isHidden ? 'text' : 'password';
-        togglePasswordBtn.textContent = isHidden ? 'Ocultar' : 'Mostrar';
-      });
-
-      function showBanner(type, message) {
-        statusBanner.classList.remove('hidden', 'bg-rose-50', 'border', 'border-rose-300', 'text-rose-900', 'bg-emerald-50', 'border-emerald-300', 'text-emerald-900');
-        if (type === 'error') {
-          statusBanner.classList.add('bg-rose-50', 'border', 'border-rose-300', 'text-rose-900');
-        } else {
-          statusBanner.classList.add('bg-emerald-50', 'border', 'border-emerald-300', 'text-emerald-900');
-        }
-        statusBanner.textContent = message;
-      }
-
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        try {
-          if (failedAttempts >= MAX_ATTEMPTS) {
-            showBanner('error', 'Cuenta bloqueada temporalmente tras superar el límite de 5 intentos fallidos. Intente nuevamente en 15 minutos o comuníquese con un administrador.');
-            return;
-          }
-
-          const user = usernameInput.value.trim().toLowerCase();
-          const pass = passwordInput.value;
-
-          if (!user || !pass) {
-            showBanner('error', 'Por favor, completa tu usuario y contraseña.');
-            return;
-          }
-
-          // Simulación de validación (en Django esto lo resuelve el backend vía POST)
-          if (pass.length < 6) {
-            failedAttempts++;
-            if (failedAttempts >= MAX_ATTEMPTS) {
-              submitBtn.disabled = true;
-              submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
-              showBanner('error', 'Cuenta bloqueada temporalmente tras superar el límite de 5 intentos fallidos. Intente nuevamente en 15 minutos o comuníquese con un administrador.');
-            } else {
-              showBanner('error', `Credenciales inválidas (Intento ${failedAttempts} de ${MAX_ATTEMPTS}).`);
-            }
-            return;
-          }
-
-          failedAttempts = 0;
-          showBanner('success', `Sesión iniciada correctamente como "${user}". Redirigiendo a lista de trabajos...`);
-        } catch (err) {
-          showBanner('error', 'Ocurrió un error inesperado al procesar el inicio de sesión.');
-        }
-      });
-    });
-  </script>
+  <script src="{% static 'js/login.js' %}" defer></script>
 </body>
 </html>

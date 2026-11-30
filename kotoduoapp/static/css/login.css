@@ -1,0 +1,73 @@
+:root {
+  --koto-cyan: #4EB1D6;
+  --koto-mid: #04629B;
+  --koto-dark: #165184;
+  --koto-gray: #D1D3D4;
+  --koto-white: #FFFFFF;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+.bg-koto-gradient {
+  background: linear-gradient(135deg, var(--koto-dark) 0%, var(--koto-mid) 50%, var(--koto-cyan) 100%);
+}
+
+.login-card {
+  background-color: var(--koto-white);
+  border: 1px solid var(--koto-gray);
+}
+
+.brand-fallback-text {
+  color: var(--koto-mid);
+}
+
+.koto-title,
+.koto-label,
+.koto-admin-text {
+  color: var(--koto-dark);
+}
+
+.koto-subtitle {
+  color: var(--koto-mid);
+}
+
+.koto-input {
+  border: 1px solid var(--koto-gray);
+  color: var(--koto-dark);
+}
+
+.koto-input:focus {
+  outline: none;
+  background-color: var(--koto-white);
+  border-color: var(--koto-mid);
+  box-shadow: 0 0 0 3px rgba(78, 177, 214, 0.35);
+}
+
+.koto-toggle-btn {
+  color: var(--koto-mid);
+  transition: color 0.15s ease;
+}
+
+.koto-toggle-btn:hover {
+  color: var(--koto-dark);
+}
+
+.koto-info-box {
+  border: 1px solid var(--koto-cyan);
+  color: var(--koto-dark);
+}
+
+.koto-submit-btn {
+  background-color: var(--koto-mid);
+  color: var(--koto-white);
+}
+
+.koto-submit-btn:hover:not(:disabled) {
+  background-color: var(--koto-dark);
+}
+
+.koto-footer {
+  border-top: 1px solid rgba(209, 211, 212, 0.6);
+}

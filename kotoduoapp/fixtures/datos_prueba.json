@@ -1,0 +1,239 @@
+[
+  { "model": "kotoduoapp.rol", "pk": 1, "fields": { "nombre": "Administrador" } },
+  { "model": "kotoduoapp.rol", "pk": 2, "fields": { "nombre": "Encargada de producción" } },
+  { "model": "kotoduoapp.rol", "pk": 3, "fields": { "nombre": "Vendedor" } },
+  { "model": "kotoduoapp.rol", "pk": 4, "fields": { "nombre": "Operario" } },
+
+  { "model": "kotoduoapp.area", "pk": 1, "fields": { "nombre": "Diseño" } },
+  { "model": "kotoduoapp.area", "pk": 2, "fields": { "nombre": "Bordado" } },
+  { "model": "kotoduoapp.area", "pk": 3, "fields": { "nombre": "Sublimación" } },
+  { "model": "kotoduoapp.area", "pk": 4, "fields": { "nombre": "Terminaciones" } },
+  { "model": "kotoduoapp.area", "pk": 5, "fields": { "nombre": "Despacho" } },
+
+  {
+    "model": "kotoduoapp.usuario",
+    "pk": 1,
+    "fields": {
+      "nombre": "Admin Kotoduo",
+      "usuario": "admin.kotoduo",
+      "password": "pbkdf2_sha256$870000$kotoduoSalt01$7x9mP2vL8qR4wN1zK6jH3fD5sA0gT8yU4iO2pE9cV1b=",
+      "rol": 1,
+      "area": null,
+      "activo": true,
+      "intentos_fallidos": 0,
+      "bloqueado_hasta": null,
+      "is_staff": false,
+      "is_superuser": false
+    }
+  },
+  {
+    "model": "kotoduoapp.usuario",
+    "pk": 2,
+    "fields": {
+      "nombre": "Berny",
+      "usuario": "berny",
+      "password": "pbkdf2_sha256$870000$kotoduoSalt02$7x9mP2vL8qR4wN1zK6jH3fD5sA0gT8yU4iO2pE9cV1b=",
+      "rol": 2,
+      "area": null,
+      "activo": true,
+      "intentos_fallidos": 0,
+      "bloqueado_hasta": null,
+      "is_staff": false,
+      "is_superuser": false
+    }
+  },
+  {
+    "model": "kotoduoapp.usuario",
+    "pk": 3,
+    "fields": {
+      "nombre": "Koto",
+      "usuario": "koto",
+      "password": "pbkdf2_sha256$870000$kotoduoSalt03$7x9mP2vL8qR4wN1zK6jH3fD5sA0gT8yU4iO2pE9cV1b=",
+      "rol": 3,
+      "area": 1,
+      "activo": true,
+      "intentos_fallidos": 0,
+      "bloqueado_hasta": null,
+      "is_staff": false,
+      "is_superuser": false
+    }
+  },
+  {
+    "model": "kotoduoapp.usuario",
+    "pk": 4,
+    "fields": {
+      "nombre": "Bianca",
+      "usuario": "bianca.bordado",
+      "password": "pbkdf2_sha256$870000$kotoduoSalt04$7x9mP2vL8qR4wN1zK6jH3fD5sA0gT8yU4iO2pE9cV1b=",
+      "rol": 4,
+      "area": 2,
+      "activo": true,
+      "intentos_fallidos": 0,
+      "bloqueado_hasta": null,
+      "is_staff": false,
+      "is_superuser": false
+    }
+  },
+
+  { "model": "kotoduoapp.tipotrabajo", "pk": 1, "fields": { "nombre": "Bordado de prendas", "activo": true } },
+  { "model": "kotoduoapp.tipotrabajo", "pk": 2, "fields": { "nombre": "Sublimación textil", "activo": true } },
+  { "model": "kotoduoapp.tipotrabajo", "pk": 3, "fields": { "nombre": "Letrero gran formato", "activo": true } },
+
+  { "model": "kotoduoapp.etapaflujo", "pk": 1, "fields": { "tipo": 1, "area": 1, "orden": 1, "nombre": "Diseño", "requiere_aprobacion": true } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 2, "fields": { "tipo": 1, "area": 2, "orden": 2, "nombre": "Bordado", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 3, "fields": { "tipo": 1, "area": 4, "orden": 3, "nombre": "Terminaciones", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 4, "fields": { "tipo": 1, "area": 5, "orden": 4, "nombre": "Despacho", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 5, "fields": { "tipo": 2, "area": 1, "orden": 1, "nombre": "Diseño", "requiere_aprobacion": true } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 6, "fields": { "tipo": 2, "area": 3, "orden": 2, "nombre": "Sublimación", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 7, "fields": { "tipo": 2, "area": 5, "orden": 3, "nombre": "Despacho", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 8, "fields": { "tipo": 3, "area": 1, "orden": 1, "nombre": "Diseño", "requiere_aprobacion": true } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 9, "fields": { "tipo": 3, "area": 4, "orden": 2, "nombre": "Terminaciones", "requiere_aprobacion": false } },
+  { "model": "kotoduoapp.etapaflujo", "pk": 10, "fields": { "tipo": 3, "area": 5, "orden": 3, "nombre": "Despacho", "requiere_aprobacion": false } },
+
+  { "model": "kotoduoapp.insumo", "pk": 1, "fields": { "nombre": "Hilo poliéster negro", "unidad": "Cono" } },
+  { "model": "kotoduoapp.insumo", "pk": 2, "fields": { "nombre": "Papel sublimación A3", "unidad": "Hoja" } },
+  { "model": "kotoduoapp.insumo", "pk": 3, "fields": { "nombre": "Tela dry-fit blanca", "unidad": "Metro" } },
+  { "model": "kotoduoapp.insumo", "pk": 4, "fields": { "nombre": "Vinilo adhesivo blanco", "unidad": "Rollo" } },
+  { "model": "kotoduoapp.insumo", "pk": 5, "fields": { "nombre": "Tinta sublimación cian", "unidad": "Litro" } },
+
+  {
+    "model": "kotoduoapp.trabajo",
+    "pk": 1,
+    "fields": {
+      "codigo": "OT-2026-0104",
+      "tipo": 1,
+      "descripcion": "Poleras corporativas con bordado institucional",
+      "cantidad": 50,
+      "medidas": "Logo pecho 8x8 cm",
+      "ref_venta": "NV-8841",
+      "fecha_compromiso": "2026-11-20",
+      "estado": "EN_PROCESO",
+      "etapa_actual": 2,
+      "version": 3,
+      "creado_por": 3,
+      "creado_en": "2026-11-16T09:30:00Z"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajo",
+    "pk": 2,
+    "fields": {
+      "codigo": "OT-2026-0108",
+      "tipo": 2,
+      "descripcion": "Camisetas deportivas torneo escolar full sublimado frente y espalda",
+      "cantidad": 120,
+      "medidas": "Tallas S a XL",
+      "ref_venta": "NV-8850",
+      "fecha_compromiso": "2026-11-22",
+      "estado": "DISENO_PENDIENTE",
+      "etapa_actual": 5,
+      "version": 1,
+      "creado_por": 3,
+      "creado_en": "2026-11-16T10:00:00Z"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajo",
+    "pk": 3,
+    "fields": {
+      "codigo": "OT-2026-0099",
+      "tipo": 3,
+      "descripcion": "Letrero exterior fachada vinilo laminado UV",
+      "cantidad": 2,
+      "medidas": "240x120 cm",
+      "ref_venta": "NV-8812",
+      "fecha_compromiso": "2026-11-18",
+      "estado": "DETENIDO",
+      "etapa_actual": 9,
+      "version": 2,
+      "creado_por": 3,
+      "creado_en": "2026-11-14T11:15:00Z"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajo",
+    "pk": 4,
+    "fields": {
+      "codigo": "OT-2026-0095",
+      "tipo": 1,
+      "descripcion": "Gorros institucionales bordado frontal 3D",
+      "cantidad": 30,
+      "medidas": "Frontal 10x5 cm",
+      "ref_venta": "NV-8790",
+      "fecha_compromiso": "2026-11-15",
+      "estado": "TERMINADO",
+      "etapa_actual": 4,
+      "version": 5,
+      "creado_por": 3,
+      "creado_en": "2026-11-10T14:20:00Z"
+    }
+  },
+
+  { "model": "kotoduoapp.trabajoinsumo", "pk": 1, "fields": { "trabajo": 1, "insumo": 1, "cantidad": "4.00" } },
+  { "model": "kotoduoapp.trabajoinsumo", "pk": 2, "fields": { "trabajo": 2, "insumo": 2, "cantidad": "130.00" } },
+  { "model": "kotoduoapp.trabajoinsumo", "pk": 3, "fields": { "trabajo": 2, "insumo": 3, "cantidad": "45.00" } },
+
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 1,
+    "fields": {
+      "trabajo": 1,
+      "etapa": 1,
+      "responsable": 3,
+      "inicio": "2026-11-16T09:30:00Z",
+      "termino": "2026-11-16T10:15:00Z",
+      "motivo_detencion": null
+    }
+  },
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 2,
+    "fields": {
+      "trabajo": 1,
+      "etapa": 2,
+      "responsable": 4,
+      "inicio": "2026-11-16T11:00:00Z",
+      "termino": null,
+      "motivo_detencion": null
+    }
+  },
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 3,
+    "fields": {
+      "trabajo": 3,
+      "etapa": 9,
+      "responsable": 4,
+      "inicio": "2026-11-15T15:00:00Z",
+      "termino": null,
+      "motivo_detencion": "Falta vinilo adhesivo"
+    }
+  },
+
+  {
+    "model": "kotoduoapp.alertainsumo",
+    "pk": 1,
+    "fields": {
+      "insumo": 4,
+      "trabajo": 3,
+      "reportado_por": 4,
+      "estado": "ACTIVA",
+      "creada_en": "2026-11-16T08:45:00Z",
+      "resuelta_por": null,
+      "resuelta_en": null
+    }
+  },
+  {
+    "model": "kotoduoapp.alertainsumo",
+    "pk": 2,
+    "fields": {
+      "insumo": 5,
+      "trabajo": null,
+      "reportado_por": 4,
+      "estado": "RESUELTA",
+      "creada_en": "2026-11-16T08:10:00Z",
+      "resuelta_por": 2,
+      "resuelta_en": "2026-11-16T09:40:00Z"
+    }
+  }
+]
