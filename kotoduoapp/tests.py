@@ -627,3 +627,16 @@ class DefectosCorregidos(BaseKotoduo):
                                  content_type="image/svg+xml")
         self.client.post(reverse("nueva_orden"), self.datos_orden(archivo_diseno=svg))
         self.assertEqual(Trabajo.objects.count(), total)
+
+    def test_codigo_correlativo_no_se_repite(self):
+        """RF-01 · El código OT-AAAA-NNNN sigue al número más alto del año y nunca choca con uno existente."""
+        self.client.force_login(self.vendedor)
+        existentes = set(Trabajo.objects.values_list("codigo", flat=True))
+        for _ in range(4):
+            r = self.client.post(reverse("nueva_orden"), self.datos_orden())
+            self.assertEqual(r.status_code, 302)
+        nuevos = set(Trabajo.objects.values_list("codigo", flat=True)) - existentes
+        self.assertEqual(len(nuevos), 4)
+        anio = timezone.now().year
+        maximo = max(int(c[-4:]) for c in existentes if c.startswith(f"OT-{anio}-"))
+        self.assertTrue(all(int(c[-4:]) > maximo for c in nuevos), sorted(nuevos))

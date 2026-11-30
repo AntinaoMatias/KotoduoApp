@@ -635,7 +635,8 @@ def nueva_orden(request):
 
         # Generar correlativo OT-AAAA-NNNN
         anio = timezone.now().year
-        ultimo = Trabajo.objects.filter(codigo__startswith=f"OT-{anio}-").order_by("-id_trabajo").first()
+        # Se toma el número MÁS ALTO del año (no la última fila creada) para no repetir códigos (RF-01)
+        ultimo = Trabajo.objects.filter(codigo__startswith=f"OT-{anio}-").order_by("-codigo").first()
         siguiente_num = (int(ultimo.codigo.split("-")[-1]) + 1) if ultimo else 109
         codigo_ot = f"OT-{anio}-{siguiente_num:04d}"
 
