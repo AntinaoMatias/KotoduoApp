@@ -155,10 +155,6 @@
         {% if ultima_revision and ultima_revision.resultado == 'RECHAZADO' %}Subir nuevo diseño / Validar{% else %}Aprobar / Rechazar Diseño{% endif %}
       </a>
       {% endif %}
-
-      <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-        Concurrencia optimista activa (v{{ trabajo.version }}): si otro usuario actualiza la orden simultáneamente, se retorna HTTP 409.
-      </div>
     </div>
   </div>
 </div>
