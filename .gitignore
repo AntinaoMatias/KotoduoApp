@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+staticfiles/
+media/
+resultado_pruebas.txt
+verificar_bd.py
+verificacion_bd.txt
