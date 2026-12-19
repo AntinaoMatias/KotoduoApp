@@ -10,3 +10,4 @@ pycparser==3.12
 PyMySQL==1.2.4
 python-decouple==3.8
 sqlparse==0.6.1
+gunicorn==27.0.1; sys_platform != "win32"
