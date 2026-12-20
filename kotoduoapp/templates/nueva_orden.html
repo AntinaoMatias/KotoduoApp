@@ -85,13 +85,33 @@
 
   <div class="md:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-koto-gray/60">
     <span class="text-xs text-koto-mid font-medium">Estado inicial automático: <strong>DISENO_PENDIENTE</strong></span>
-    <button type="submit" class="btn-koto-primary px-6 py-2.5 rounded-xl text-xs font-bold shadow-sm">
-      Guardar Orden
-    </button>
+    <div class="flex items-center gap-2">
+      <button type="button" id="cancelarOrdenBtn" class="px-5 py-2.5 rounded-xl text-xs font-bold border border-koto-gray text-koto-mid hover:bg-slate-50">
+        Cancelar
+      </button>
+      <button type="submit" class="btn-koto-primary px-6 py-2.5 rounded-xl text-xs font-bold shadow-sm">
+        Guardar Orden
+      </button>
+    </div>
   </div>
 </form>
 {% endblock %}
 
 {% block extra_js %}
 <script src="{% static 'js/nueva_orden.js' %}" defer></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    var btn = document.getElementById('cancelarOrdenBtn');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var confirmar = confirm('Si cancelas, se perderán los datos ingresados en esta orden. ¿Deseas cancelar?');
+      if (!confirmar) return;
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.href = '/';
+      }
+    });
+  });
+</script>
 {% endblock %}
