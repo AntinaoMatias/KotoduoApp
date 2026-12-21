@@ -1,0 +1,78 @@
+[
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 1,
+    "fields": {
+      "trabajo": 1,
+      "etapa": 1,
+      "responsable": 3,
+      "inicio": "2026-12-20T11:00:00Z",
+      "termino": null,
+      "motivo_detencion": null
+    }
+  },
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 2,
+    "fields": {
+      "trabajo": 2,
+      "etapa": 5,
+      "responsable": 3,
+      "inicio": "2026-12-20T11:05:00Z",
+      "termino": null,
+      "motivo_detencion": null
+    }
+  },
+  {
+    "model": "kotoduoapp.registroetapa",
+    "pk": 3,
+    "fields": {
+      "trabajo": 3,
+      "etapa": 1,
+      "responsable": 3,
+      "inicio": "2026-12-20T11:10:00Z",
+      "termino": null,
+      "motivo_detencion": null
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajoinsumo",
+    "fields": {
+      "trabajo": 1,
+      "insumo": 3,
+      "cantidad": "2.00"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajoinsumo",
+    "fields": {
+      "trabajo": 1,
+      "insumo": 5,
+      "cantidad": "1.00"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajoinsumo",
+    "fields": {
+      "trabajo": 2,
+      "insumo": 6,
+      "cantidad": "25.00"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajoinsumo",
+    "fields": {
+      "trabajo": 2,
+      "insumo": 7,
+      "cantidad": "50.00"
+    }
+  },
+  {
+    "model": "kotoduoapp.trabajoinsumo",
+    "fields": {
+      "trabajo": 3,
+      "insumo": 4,
+      "cantidad": "3.00"
+    }
+  }
+]
